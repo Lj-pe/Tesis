@@ -1,10 +1,12 @@
 const pool = require('../config/database');
 const { getColumnMetadata } = require('../utils/mysqlEnum');
 
+const PROVEEDOR_PROJECTION = `id, codigo, nombre, telefono, correo, direccion,
+            plazo_entrega_dias, activo, creado_en, actualizado_en`;
+
 async function getAllProveedores() {
   const [rows] = await pool.query(
-    `SELECT id, codigo, nombre, telefono, correo, direccion,
-            plazo_entrega_dias, activo, creado_en, actualizado_en
+    `SELECT ${PROVEEDOR_PROJECTION}
      FROM proveedores ORDER BY nombre ASC`
   );
   return rows;
@@ -12,8 +14,7 @@ async function getAllProveedores() {
 
 async function getProveedorById(id, executor = pool) {
   const [rows] = await executor.query(
-    `SELECT id, codigo, nombre, telefono, correo, direccion,
-            plazo_entrega_dias, activo, creado_en, actualizado_en
+    `SELECT ${PROVEEDOR_PROJECTION}
      FROM proveedores WHERE id = ?`,
     [id]
   );

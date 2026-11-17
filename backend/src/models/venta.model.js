@@ -1,11 +1,13 @@
 const pool = require('../config/database');
 
-async function getAllVentas() {
-  const [rows] = await pool.query(
-    `SELECT v.id, v.numero, v.clave_operacion, v.realizada_en,
+const VENTA_PROJECTION = `v.id, v.numero, v.clave_operacion, v.realizada_en,
             v.fecha_comercial, v.estado, v.medio_pago, v.usuario_id,
             v.creada_en, v.anulada_en, v.motivo_anulacion,
-            COALESCE(t.importe_total, 0) AS importe_total
+            COALESCE(t.importe_total, 0) AS importe_total`;
+
+async function getAllVentas() {
+  const [rows] = await pool.query(
+    `SELECT ${VENTA_PROJECTION}
      FROM ventas v
      LEFT JOIN vista_totales_ventas t ON t.venta_id = v.id
      ORDER BY v.realizada_en DESC, v.id DESC`
@@ -15,10 +17,7 @@ async function getAllVentas() {
 
 async function getVentaById(id, executor = pool) {
   const [rows] = await executor.query(
-    `SELECT v.id, v.numero, v.clave_operacion, v.realizada_en,
-            v.fecha_comercial, v.estado, v.medio_pago, v.usuario_id,
-            v.creada_en, v.anulada_en, v.motivo_anulacion,
-            COALESCE(t.importe_total, 0) AS importe_total
+    `SELECT ${VENTA_PROJECTION}
      FROM ventas v
      LEFT JOIN vista_totales_ventas t ON t.venta_id = v.id
      WHERE v.id = ?`,

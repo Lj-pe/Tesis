@@ -1,16 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import apiClient from "../api/client";
-
-const today = () => {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "America/Lima",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const part = (type) => parts.find((item) => item.type === type)?.value || "";
-  return `${part("year")}-${part("month")}-${part("day")}`;
-};
+import { formatDate, getTodayInLima as today } from "../utils/date";
+import { formatCurrency, toCents } from "../utils/money";
 const newLine = () => ({ producto_id: "", cantidad: "", precio_unitario: "" });
 const nextSaleNumber = (sales) => {
   const lastSequence = sales.reduce((maximum, sale) => {
@@ -53,26 +44,6 @@ function SaleHeading({ icon, children }) {
 
 function SaleFieldLabel({ icon, children }) {
   return <span className="form-label sale-field-label"><SaleIcon type={icon} />{children}</span>;
-}
-
-function formatDate(value) {
-  const text = value instanceof Date
-    ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`
-    : String(value ?? "").slice(0, 10);
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : "—";
-}
-
-function toCents(value) {
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value ?? ""));
-  if (!match) return 0n;
-  return BigInt(match[1]) * 100n + BigInt((match[2] || "").padEnd(2, "0"));
-}
-
-function formatCurrency(cents) {
-  const whole = (cents / 100n).toLocaleString("es-PE");
-  const fraction = (cents % 100n).toString().padStart(2, "0");
-  return `S/ ${whole}.${fraction}`;
 }
 
 function lineAmount(detail) {

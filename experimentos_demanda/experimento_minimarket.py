@@ -1093,14 +1093,12 @@ def run(run_directory, output_directory):
         purchase_lines, receipt_units, receipts_by_product_day,
         training_origins=development_origins + holdout_origins,
     )
-    rankings = {
-        horizon: rank_candidates(development_predictions, horizon)[0]
-        for horizon in HORIZONS
-    }
-    common_counts = {
-        str(horizon): rank_candidates(development_predictions, horizon)[1]
-        for horizon in HORIZONS
-    }
+    rankings = {}
+    common_counts = {}
+    for horizon in HORIZONS:
+        ranking, common_count = rank_candidates(development_predictions, horizon)
+        rankings[horizon] = ranking
+        common_counts[str(horizon)] = common_count
 
     prediction_columns = [
         "phase", "horizon_days", "model", "family", "product_id", "origin",

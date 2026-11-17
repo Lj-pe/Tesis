@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import apiClient from "../api/client";
+import { normalizeSearchTerm } from "../utils/search";
 
 const INVENTORY_ICONS = {
   stock: <path d="m12 3 8 4.5-8 4.5-8-4.5L12 3Z M4 12l8 4.5 8-4.5 M4 16.5 12 21l8-4.5 M12 12v4.5" />,
@@ -44,9 +45,9 @@ function Inventario() {
   const categoryNames = useMemo(() => new Map(
     categorias.map((category) => [String(category.id), category.nombre])
   ), [categorias]);
+  const searchTerm = normalizeSearchTerm(search);
   const visible = existencias.filter((row) => {
-    const text = search.trim().toLowerCase();
-    return !text || row.nombre?.toLowerCase().includes(text) || row.codigo?.toLowerCase().includes(text);
+    return !searchTerm || row.nombre?.toLowerCase().includes(searchTerm) || row.codigo?.toLowerCase().includes(searchTerm);
   });
   const stockTotal = existencias.reduce((sum, item) => sum + BigInt(item.unidades_disponibles || 0), 0n);
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import apiClient from "../api/client";
+import { normalizeSearchTerm } from "../utils/search";
 
 const emptyForm = {
   codigo: "",
@@ -232,8 +233,8 @@ function Proveedores() {
     }
   };
 
+  const texto = normalizeSearchTerm(search);
   const proveedoresVisibles = proveedores.filter((proveedor) => {
-    const texto = search.trim().toLowerCase();
     return !texto ||
       proveedor.nombre?.toLowerCase().includes(texto) ||
       proveedor.codigo?.toLowerCase().includes(texto) ||

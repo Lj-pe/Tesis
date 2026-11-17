@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../api/client";
+import { formatDate, getTodayInLima as getLimaDate } from "../utils/date";
 import "./Reportes.css";
 
-const LIMA_TIME_ZONE = "America/Lima";
 const REPORT_TABS = [
   { id: "resumen", label: "Resumen", icon: "summary" },
   { id: "ventas", label: "Ventas", icon: "sales" },
@@ -86,17 +86,6 @@ function ReportIcon({ type, className = "" }) {
   </svg>;
 }
 
-function getLimaDate() {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: LIMA_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const part = (type) => parts.find((entry) => entry.type === type)?.value || "";
-  return `${part("year")}-${part("month")}-${part("day")}`;
-}
-
 function shiftDate(value, days) {
   const date = new Date(`${value}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
@@ -106,14 +95,6 @@ function shiftDate(value, days) {
 function getInitialRange() {
   const until = getLimaDate();
   return { desde: shiftDate(until, -6), hasta: until };
-}
-
-function formatDate(value) {
-  const text = value instanceof Date
-    ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`
-    : String(value ?? "").slice(0, 10);
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : "—";
 }
 
 function dateValue(value) {

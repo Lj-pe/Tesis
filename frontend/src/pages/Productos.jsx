@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import apiClient from "../api/client";
+import { normalizeSearchTerm } from "../utils/search";
 
 const emptyForm = {
   categoria_id: "",
@@ -221,8 +222,8 @@ function Productos() {
     }
   };
 
+  const textoBusqueda = normalizeSearchTerm(busqueda);
   const productosFiltrados = productos.filter((producto) => {
-    const textoBusqueda = busqueda.trim().toLowerCase();
     const coincideBusqueda =
       !textoBusqueda ||
       (producto.nombre && producto.nombre.toLowerCase().includes(textoBusqueda)) ||

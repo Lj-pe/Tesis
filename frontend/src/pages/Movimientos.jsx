@@ -1,16 +1,6 @@
 import { useEffect, useState } from "react";
 import apiClient from "../api/client";
-
-const today = () => {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "America/Lima",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const part = (type) => parts.find((item) => item.type === type)?.value || "";
-  return `${part("year")}-${part("month")}-${part("day")}`;
-};
+import { getTodayInLima as today } from "../utils/date";
 const adjustmentReasons = ["saldo_inicial", "conteo_fisico", "dano", "perdida", "correccion"];
 const adjustmentReasonLabels = {
   saldo_inicial: "Saldo inicial",

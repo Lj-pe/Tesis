@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import apiClient from "../api/client";
+import { normalizeLocalizedSearchTerm } from "../utils/search";
 import {
   getForecastDateRange,
   getHistoricalBarHeight,
@@ -353,8 +354,9 @@ function Predicciones() {
         })()
       : new Date()
   );
+  const searchTerm = normalizeLocalizedSearchTerm(search);
   const matchingProducts = filteredProducts.filter((product) =>
-    String(product.nombre || "").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
+    String(product.nombre || "").toLocaleLowerCase().includes(searchTerm)
   );
   const selectedInventory = forecastData?.inventory;
   const selectedChartData = useMemo(
