@@ -164,7 +164,7 @@ async function main() {
   console.log(`Extraído: ${metadata.extracted_at_utc}`);
   console.log(`Filas: ventas=${sales.length}, detalles=${details.length}, productos=${products.length}`);
   console.log(`Unidades pagadas: ${unitTotal}`);
-  console.log(`W15–W38: ${fullPeriodSales.length} ventas, ${fullPeriodUnits.length > 0 ? sumarValores(fullPeriodUnits).toString() : "0"} unidades, ${weekCounts.size}/24 semanas con ventas`);
+  console.log(`W15–W38: ${fullPeriodSales.length} ventas, ${sumarValores(fullPeriodUnits).toString()} unidades, ${weekCounts.size}/24 semanas con ventas`);
   for (const result of checks) {
     console.log(`${result.status}: ${result.label}${result.detail ? ` — ${result.detail}` : ""}`);
   }

@@ -30,7 +30,7 @@ async function createProveedor(req, res) {
       return res.status(400).json({ message: 'Datos de proveedor inválidos' });
     }
     return res.status(201).json(await proveedorModel.createProveedor({
-      codigo: String(codigo).trim(), nombre: String(nombre).trim(),
+      codigo: codigo.trim(), nombre: nombre.trim(),
       telefono: telefono || null, correo: correo || null, direccion: direccion || null,
       plazo_entrega_dias, activo,
     }));

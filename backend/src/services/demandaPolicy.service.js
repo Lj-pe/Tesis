@@ -219,12 +219,11 @@ function movingAverage(values, originIndex, windowDays, strategy) {
     if (!observed.length) return 0;
     return observed.reduce((sum, row) => sum + row.value, 0) / observed.length;
   }
-  const selected = observed;
   const weights = weightsForAges(
-    selected.map(({ index }) => originIndex - index),
+    observed.map(({ index }) => originIndex - index),
     windowDays
   );
-  return weightedMean(selected.map(({ value }) => value), weights);
+  return weightedMean(observed.map(({ value }) => value), weights);
 }
 
 function weightedCrostonRate(history, alpha, halfLife) {

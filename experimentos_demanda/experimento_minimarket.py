@@ -301,9 +301,10 @@ def rolling_features(dates, panel, product_id, origin_index, horizon, feature_gr
         features["has_price_history"] = float(bool(observed_prices))
         if observed_prices:
             features["last_recorded_unit_price"] = observed_prices[-1]
-            features["mean_recorded_unit_price"] = sum(observed_prices) / len(observed_prices)
+            mean_recorded_unit_price = sum(observed_prices) / len(observed_prices)
+            features["mean_recorded_unit_price"] = mean_recorded_unit_price
             features["price_change_last_vs_mean"] = (
-                observed_prices[-1] - sum(observed_prices) / len(observed_prices)
+                observed_prices[-1] - mean_recorded_unit_price
             )
 
     if feature_group in ("supply", "full"):

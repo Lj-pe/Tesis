@@ -227,11 +227,11 @@ function Categorias() {
     }
   };
 
-  const crearCategoria = async () => {
+  const crearCategoria = () => {
     abrirCrear();
   };
 
-  const editarCategoria = async (categoria) => {
+  const editarCategoria = (categoria) => {
     abrirEditar(categoria);
   };
 

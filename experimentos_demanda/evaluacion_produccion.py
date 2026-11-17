@@ -205,6 +205,7 @@ def summarize_metrics(records):
             "product_period_count": len(selected),
             "methods": {},
         }
+        total_actual = sum(actual)
         for method, prediction_field, error_field in (
             ("produccion_croston_sba_fallback", "production_forecast", "production_absolute_error"),
             ("promedio_movil_4", "moving_average_4_forecast", "moving_average_4_absolute_error"),
@@ -212,7 +213,6 @@ def summarize_metrics(records):
         ):
             predictions = [row[prediction_field] for row in selected]
             errors = [row[error_field] for row in selected]
-            total_actual = sum(actual)
             total_error = sum(errors)
             total_bias = sum(predictions) - total_actual
             method_field = (
