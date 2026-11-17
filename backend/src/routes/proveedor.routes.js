@@ -1,10 +1,7 @@
 const express = require('express');
 const proveedorController = require('../controllers/proveedor.controller');
-const authorizeModule = require('../middleware/authorizeModule');
 
 const router = express.Router();
-
-router.use(authorizeModule('Proveedores'));
 
 router.get('/', proveedorController.getAllProveedores);
 router.get('/catalogo', proveedorController.getCatalogo);

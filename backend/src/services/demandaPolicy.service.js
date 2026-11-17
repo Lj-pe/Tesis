@@ -85,7 +85,6 @@ function buildDailyPanel(dataset, lastDate = LAST_VALIDATED_DATE) {
       product,
       values: Array(dates.length).fill(null),
       statuses: Array(dates.length).fill('unknown_initial_balance'),
-      closingStock: Array(dates.length).fill(null),
     });
   }
 
@@ -156,7 +155,6 @@ function buildDailyPanel(dataset, lastDate = LAST_VALIDATED_DATE) {
           ? 'censored_with_recorded_sales'
           : 'censored_or_unavailable';
       }
-      series.closingStock[index] = stock;
     }
   }
 
@@ -411,13 +409,6 @@ function targetUnits(values, originIndex, horizon) {
   const target = values.slice(originIndex + 1, originIndex + horizon + 1);
   if (target.length !== horizon || target.some((value) => value === null)) return null;
   return target.reduce((sum, value) => sum + Number(value), 0);
-}
-
-function mondayOnOrBefore(date) {
-  const result = new Date(date);
-  const daysSinceMonday = (result.getUTCDay() + 6) % 7;
-  result.setUTCDate(result.getUTCDate() - daysSinceMonday);
-  return result;
 }
 
 function trainFrequentRidge(
