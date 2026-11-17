@@ -707,11 +707,12 @@ def run(extract_directory, v3_directory, v4_directory, v5_directory, output_dire
                 selection_origins_by_horizon[horizon] = [
                     day.isoformat() for day in origins
                 ]
+            origin_strings = {day.isoformat() for day in origins}
             reference = [
                 row for row in v5_predictions
                 if row["phase"] == phase
                 and int(row["horizon_days"]) == horizon
-                and row["origin"] in {day.isoformat() for day in origins}
+                and row["origin"] in origin_strings
                 and row["candidate_id"].split("|")[0]
                 in ("v3", "frequent", "intermittent", "low")
             ]

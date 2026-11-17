@@ -1,6 +1,8 @@
 import unittest
 from datetime import date, timedelta
+from unittest.mock import patch
 
+import experimento_fase2 as phase2
 from experimento_fase3 import (
     FREQUENT_MAX_MEAN_INTERVAL_DAYS,
     FREQUENT_MIN_SALE_DAYS,
@@ -117,6 +119,18 @@ class PhaseThreeSegmentationTests(unittest.TestCase):
             {spec["kind"] for spec in low},
             {"zero", "moving"},
         )
+
+    def test_precomputed_phase_two_candidates_preserve_segment_grids(self):
+        for horizon in phase2.WINDOWS_BY_HORIZON:
+            base_specs = phase2.candidate_specs(horizon)
+            for segment in ("frequent", "intermittent", "low"):
+                expected = candidate_specs(horizon, segment)
+                with patch(
+                    "experimento_fase3.phase2.candidate_specs",
+                    side_effect=AssertionError("candidate grid rebuilt"),
+                ):
+                    actual = candidate_specs(horizon, segment, base_specs)
+                self.assertEqual(actual, expected)
 
 
 if __name__ == "__main__":

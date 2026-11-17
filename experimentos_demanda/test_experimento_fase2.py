@@ -9,6 +9,7 @@ from experimento_fase2 import (
     history_rate,
     phase2_features,
     prepare_indexes,
+    predict_one_spec,
     selected_history,
     tsb_weighted,
 )
@@ -31,6 +32,33 @@ class PhaseTwoWindowTests(unittest.TestCase):
             )
             self.assertTrue(any(spec["kind"] == "ridge" for spec in specs))
             self.assertTrue(any(spec["kind"] == "adida" for spec in specs))
+
+    def test_shared_date_index_preserves_candidate_predictions(self):
+        dates = [date(2026, 1, 1) + timedelta(days=index) for index in range(100)]
+        origin = dates[60]
+        panel = {
+            1: {
+                "values": [float(index % 5) for index in range(len(dates))],
+                "prices": [None] * len(dates),
+                "stock": [10] * len(dates),
+            }
+        }
+        spec = next(
+            candidate for candidate in candidate_specs(7)
+            if candidate["kind"] == "moving"
+        )
+        arguments = (
+            spec, 7, "desarrollo", [origin], dates, panel, [1],
+            ({}, {}, {}), [origin], {(1, origin.isoformat())}, {}, {},
+        )
+
+        without_shared_index = predict_one_spec(*arguments)
+        with_shared_index = predict_one_spec(
+            *arguments,
+            date_index={day: index for index, day in enumerate(dates)},
+        )
+
+        self.assertEqual(with_shared_index, without_shared_index)
 
     def test_exponential_kernel_uses_requested_half_life(self):
         weights = decay_weights([0, 30, 60], 30)

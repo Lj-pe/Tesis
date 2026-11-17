@@ -5,9 +5,11 @@ from experimento_minimarket import (
     build_panel,
     common_cohort_metric_rows,
     eligible_sample,
+    evaluate_phase,
     forecast_croston,
     forecast_tsb,
     metric_values,
+    model_grid,
     prepare_feature_indexes,
     rank_candidates,
     rolling_features,
@@ -171,6 +173,66 @@ class DailyPanelTests(unittest.TestCase):
         self.assertEqual(common_count, 2)
         self.assertEqual(ranking[0]["family"], "moving_average")
         self.assertEqual({row["n_product_origins"] for row in cohort_rows}, {2})
+
+    def test_ranking_ties_keep_metric_then_name_order(self):
+        rows = []
+        for model, family in (
+            ("croston_sba_alpha_0.2", "croston_sba"),
+            ("naive_7", "naive_7"),
+            ("croston_sba_alpha_0.1", "croston_sba"),
+        ):
+            for product_id in (1, 2):
+                rows.append({
+                    "horizon_days": 7,
+                    "model": model,
+                    "family": family,
+                    "product_id": product_id,
+                    "origin": "2026-01-05",
+                    "actual_units": 0.0,
+                    "predicted_units": 1.0,
+                })
+
+        ranking, common_count = rank_candidates(rows, 7)
+
+        self.assertEqual(common_count, 2)
+        self.assertEqual(
+            [(row["family"], row["model"]) for row in ranking],
+            [
+                ("croston_sba", "croston_sba_alpha_0.1"),
+                ("naive_7", "naive_7"),
+            ],
+        )
+
+    def test_shared_phase_invariants_preserve_predictions_and_phase_caches(self):
+        dates = [date(2026, 1, 1) + timedelta(days=index) for index in range(120)]
+        origins = [dates[70], dates[80]]
+        panel = {
+            1: {
+                "values": [float(index % 4) for index in range(len(dates))],
+                "prices": [None] * len(dates),
+                "stock": [10] * len(dates),
+            }
+        }
+        shared_context = {
+            "model_configs": model_grid(),
+            "date_index": {day: index for index, day in enumerate(dates)},
+            "feature_indexes": prepare_feature_indexes([], {}),
+        }
+
+        for phase in ("desarrollo", "holdout"):
+            arguments = (
+                phase, origins, dates, panel, [1], [], {}, {},
+            )
+            independently_built = evaluate_phase(
+                *arguments,
+                training_origins=origins,
+            )
+            shared = evaluate_phase(
+                *arguments,
+                training_origins=origins,
+                **shared_context,
+            )
+            self.assertEqual(shared, independently_built)
 
 
 if __name__ == "__main__":

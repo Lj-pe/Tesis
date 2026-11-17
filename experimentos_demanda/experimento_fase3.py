@@ -103,9 +103,13 @@ def segment_keys(dates, panel, keys):
     return by_segment, labels, diagnostics
 
 
-def candidate_specs(horizon, segment):
+def candidate_specs(horizon, segment, phase2_specs=None):
     specs = []
-    v4_specs = phase2.candidate_specs(horizon)
+    v4_specs = (
+        phase2_specs
+        if phase2_specs is not None
+        else phase2.candidate_specs(horizon)
+    )
     if segment == "frequent":
         specs.extend(
             spec for spec in v4_specs
@@ -903,6 +907,10 @@ def run(extract_directory, v3_directory, v4_directory, output_directory):
         receipts_by_product_day,
     )
     output_directory.mkdir(parents=True, exist_ok=False)
+    phase2_specs_by_horizon = {
+        horizon: phase2.candidate_specs(horizon)
+        for horizon in v3.HORIZONS
+    }
     all_metrics = []
     all_configs = []
     development_rankings = {}
@@ -919,7 +927,11 @@ def run(extract_directory, v3_directory, v4_directory, output_directory):
             for segment in ("frequent", "intermittent", "low"):
                 allowed_keys = segment_by_phase_horizon[(phase, horizon)][segment]
                 if phase == "desarrollo":
-                    specs = candidate_specs(horizon, segment)
+                    specs = candidate_specs(
+                        horizon,
+                        segment,
+                        phase2_specs_by_horizon[horizon],
+                    )
                     all_configs.extend({
                         "horizon_days": horizon,
                         "segment": segment,

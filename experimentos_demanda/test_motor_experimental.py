@@ -6,9 +6,11 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
+import evaluacion_temporal
 from evaluacion_temporal import (
     METHODS,
     OPERATIONAL_POLICY_COLUMNS,
@@ -301,6 +303,16 @@ class TemporalEvaluationTests(unittest.TestCase):
         data = validate_experiment_inputs(self.run, self.plan_path)
         self.assertEqual(data["plan"]["origin_counts"], {"7": 12, "14": 11, "30": 8})
         self.assertEqual(len(data["product_ids"]), 55)
+        self.assertEqual(len(data["daily_units"]), 12)
+
+    def test_daily_source_is_loaded_once(self):
+        with patch(
+            "evaluacion_temporal._load_daily_units",
+            wraps=evaluacion_temporal._load_daily_units,
+        ) as load_daily_units:
+            data = validate_experiment_inputs(self.run, self.plan_path)
+
+        self.assertEqual(load_daily_units.call_count, 1)
         self.assertEqual(len(data["daily_units"]), 12)
 
     def test_altered_temporal_window_is_rejected_before_evaluation(self):

@@ -521,13 +521,18 @@ def make_origin_sets(dates):
 
 def evaluate_phase(phase, origins, dates, panel, product_ids,
                    purchase_lines, receipt_units, receipts_by_product_day,
-                   training_origins=None):
+                   training_origins=None, model_configs=None, date_index=None,
+                   feature_indexes=None):
     all_predictions = []
-    model_configs = model_grid()
-    date_index = {day: index for index, day in enumerate(dates)}
-    purchase_lines_by_product, receipts_by_product_day_by_product = (
-        prepare_feature_indexes(purchase_lines, receipts_by_product_day)
-    )
+    if model_configs is None:
+        model_configs = model_grid()
+    if date_index is None:
+        date_index = {day: index for index, day in enumerate(dates)}
+    if feature_indexes is None:
+        feature_indexes = prepare_feature_indexes(
+            purchase_lines, receipts_by_product_day
+        )
+    purchase_lines_by_product, receipts_by_product_day_by_product = feature_indexes
     feature_cache = {}
     for horizon in HORIZONS:
         eligible = {}
@@ -717,24 +722,28 @@ def rank_candidates(predictions, horizon):
 
     family_winners = []
     for family, candidates in families.items():
+        metric_ranks = {}
+        for field in ("mae", "rmse", "wape"):
+            ordered = sorted(
+                (
+                    (candidate[field], candidate_model)
+                    for candidate_model, candidate in candidates
+                    if candidate[field] is not None
+                ),
+                key=lambda item: (item[0], item[1]),
+            )
+            metric_ranks[field] = {
+                candidate_model: rank
+                for rank, (_, candidate_model) in enumerate(ordered, start=1)
+            }
+
         scored_family = []
         for model, values in candidates:
-            ranks = []
-            for field in ("mae", "rmse", "wape"):
-                ordered = sorted(
-                    (
-                        (candidate[field], candidate_model)
-                        for candidate_model, candidate in candidates
-                        if candidate[field] is not None
-                    ),
-                    key=lambda item: (item[0], item[1]),
-                )
-                if not ordered:
-                    continue
-                ranks.append(1 + next(
-                    index for index, (_, candidate_model) in enumerate(ordered)
-                    if candidate_model == model
-                ))
+            ranks = [
+                metric_ranks[field][model]
+                for field in ("mae", "rmse", "wape")
+                if values[field] is not None
+            ]
             if not ranks:
                 continue
             scored_family.append((
@@ -755,23 +764,27 @@ def rank_candidates(predictions, horizon):
             "within_family_rank": family_score,
         })
 
+    family_metric_ranks = {}
+    for field in ("mae", "rmse", "wape"):
+        ordered = sorted(
+            (
+                (candidate["metrics"][field], candidate["family"])
+                for candidate in family_winners
+                if candidate["metrics"][field] is not None
+            ),
+            key=lambda value: (value[0], value[1]),
+        )
+        family_metric_ranks[field] = {
+            family: rank
+            for rank, (_, family) in enumerate(ordered, start=1)
+        }
+
     for item in family_winners:
-        ranks = []
-        for field in ("mae", "rmse", "wape"):
-            ordered = sorted(
-                (
-                    (candidate["metrics"][field], candidate["family"])
-                    for candidate in family_winners
-                    if candidate["metrics"][field] is not None
-                ),
-                key=lambda value: (value[0], value[1]),
-            )
-            if not ordered:
-                continue
-            ranks.append(1 + next(
-                index for index, (_, family) in enumerate(ordered)
-                if family == item["family"]
-            ))
+        ranks = [
+            family_metric_ranks[field][item["family"]]
+            for field in ("mae", "rmse", "wape")
+            if item["metrics"][field] is not None
+        ]
         item["mean_metric_rank"] = sum(ranks) / len(ranks) if ranks else math.inf
 
     family_winners.sort(key=lambda item: (
@@ -1084,14 +1097,25 @@ def run(run_directory, output_directory):
         ],
     )
     development_origins, holdout_origins = make_origin_sets(dates)
+    model_configs = model_grid()
+    date_index = {day: index for index, day in enumerate(dates)}
+    feature_indexes = prepare_feature_indexes(
+        purchase_lines, receipts_by_product_day
+    )
     development_predictions = evaluate_phase(
         "desarrollo", development_origins, dates, panel, product_ids,
         purchase_lines, receipt_units, receipts_by_product_day,
+        model_configs=model_configs,
+        date_index=date_index,
+        feature_indexes=feature_indexes,
     )
     holdout_predictions = evaluate_phase(
         "holdout", holdout_origins, dates, panel, product_ids,
         purchase_lines, receipt_units, receipts_by_product_day,
         training_origins=development_origins + holdout_origins,
+        model_configs=model_configs,
+        date_index=date_index,
+        feature_indexes=feature_indexes,
     )
     rankings = {}
     common_counts = {}

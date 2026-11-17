@@ -447,8 +447,10 @@ def predict_one_spec(
     allowed_keys,
     feature_cache,
     train_cache,
+    date_index=None,
 ):
-    date_index = {day: index for index, day in enumerate(dates)}
+    if date_index is None:
+        date_index = {day: index for index, day in enumerate(dates)}
     predictions = []
     for origin in origins:
         origin_index = date_index.get(origin)
@@ -1012,11 +1014,16 @@ def run(extract_directory, v3_directory, output_directory):
     )
     output_directory.mkdir(parents=True, exist_ok=False)
     all_metrics = []
+    candidate_specs_by_horizon = {
+        horizon: candidate_specs(horizon)
+        for horizon in v3.HORIZONS
+    }
     all_configs = [
         {"horizon_days": horizon, "candidate_id": candidate_id(spec), **spec}
         for horizon in v3.HORIZONS
-        for spec in candidate_specs(horizon)
+        for spec in candidate_specs_by_horizon[horizon]
     ]
+    date_index = {day: index for index, day in enumerate(dates)}
     all_predictions = []
     product_metrics = []
     segment_metrics = []
@@ -1058,12 +1065,13 @@ def run(extract_directory, v3_directory, output_directory):
             product_rows, segment_rows = product_and_segment_rows(control_predictions)
             product_metrics.extend(product_rows)
             segment_metrics.extend(segment_rows)
-            candidate_specs_for_horizon = candidate_specs(horizon)
+            candidate_specs_for_horizon = candidate_specs_by_horizon[horizon]
             phase_rows = []
             for index, spec in enumerate(candidate_specs_for_horizon, start=1):
                 predictions = predict_one_spec(
                     spec, horizon, phase, origins, dates, panel, product_ids,
                     indexes, training_origins, allowed, feature_cache, train_cache,
+                    date_index=date_index,
                 )
                 expected_count = len(allowed)
                 if len(predictions) != expected_count:
@@ -1110,6 +1118,7 @@ def run(extract_directory, v3_directory, output_directory):
                     spec, horizon, phase, origins, dates, panel, product_ids,
                     indexes, training_origins, common_keys[(phase, horizon)],
                     feature_cache, train_cache,
+                    date_index=date_index,
                 )
                 for prediction in predictions:
                     product_id = prediction["product_id"]

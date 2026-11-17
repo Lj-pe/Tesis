@@ -167,10 +167,6 @@ def validate_experiment_inputs(run_directory, plan_path):
         if len(values) != len(week_positions) or any(value is None for value in values):
             raise ValidationError(f"Producto {product_id}: serie semanal incompleta.")
 
-    daily_units = _load_daily_units(
-        sources["ventas.csv"],
-        sources["detalles.csv"],
-    )
     weekly_from_daily = {}
     week_start = date(2026, 4, 6)
     for (product_id, sale_date), units in daily_units.items():
