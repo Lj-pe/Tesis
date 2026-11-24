@@ -3,6 +3,9 @@ const { normalizeDecimal } = require('../utils/decimal');
 
 const isPositiveInteger = (value) => /^\d+$/.test(String(value)) && BigInt(value) > 0n;
 const isNonNegativeInteger = (value) => Number.isInteger(value) && value >= 0;
+const isValidStockMinimum = (value) =>
+  Number.isInteger(value) && value >= 0 && value <= 2147483647;
+const STOCK_MINIMUM_ERROR = 'stock_minimo debe ser un entero entre 0 y 2147483647';
 
 async function getAllProductos(req, res) {
   try {
@@ -24,7 +27,10 @@ async function getProductoById(req, res) {
 
 async function createProducto(req, res) {
   try {
-    const { codigo, codigo_barras, categoria_id, nombre, marca, presentacion, precio_venta, dias_seguridad, activo } = req.body;
+    const {
+      codigo, codigo_barras, categoria_id, nombre, marca, presentacion,
+      precio_venta, dias_seguridad, stock_minimo, activo,
+    } = req.body;
     if (
       typeof codigo !== 'string' || !codigo.trim() ||
       !isPositiveInteger(categoria_id) ||
@@ -36,10 +42,13 @@ async function createProducto(req, res) {
     ) {
       return res.status(400).json({ message: 'Datos de producto inválidos' });
     }
+    if (stock_minimo !== undefined && !isValidStockMinimum(stock_minimo)) {
+      return res.status(400).json({ message: STOCK_MINIMUM_ERROR });
+    }
     const producto = await productoModel.createProducto({
       codigo: codigo.trim(), codigo_barras: codigo_barras || null, categoria_id: String(categoria_id),
       nombre: nombre.trim(), marca: marca || null, presentacion: presentacion.trim(),
-      precio_venta: normalizeDecimal(precio_venta, 12, 2), dias_seguridad,
+      precio_venta: normalizeDecimal(precio_venta, 12, 2), dias_seguridad, stock_minimo,
       activo: activo === undefined ? undefined : Number(activo),
     });
     return res.status(201).json(producto);
@@ -76,6 +85,9 @@ async function updateProducto(req, res) {
     }
     if (data.dias_seguridad !== undefined && !isNonNegativeInteger(data.dias_seguridad)) {
       return res.status(400).json({ message: 'dias_seguridad debe ser entero no negativo' });
+    }
+    if (data.stock_minimo !== undefined && !isValidStockMinimum(data.stock_minimo)) {
+      return res.status(400).json({ message: STOCK_MINIMUM_ERROR });
     }
     if (data.categoria_id !== undefined) data.categoria_id = String(data.categoria_id);
     if (data.precio_venta !== undefined) data.precio_venta = normalizeDecimal(data.precio_venta, 12, 2);

@@ -10,6 +10,7 @@ const emptyForm = {
   marca: "",
   presentacion: "",
   precio_venta: "",
+  stock_minimo: "0",
   dias_seguridad: "",
   activo: true,
 };
@@ -22,6 +23,7 @@ const FIELD_ICONS = {
   brand: <path d="M12 3 4 7v5c0 5 3.4 8 8 9 4.6-1 8-4 8-9V7l-8-4Zm-3 9 2 2 4-4" />,
   presentation: <path d="M4 7h16M6 4h12v16H6zM9 11h6m-6 3h6" />,
   price: <path d="M12 3v18m5-14.5c-1-1-2.5-1.5-5-1.5-2.2 0-4 1.1-4 3s1.6 2.8 4 3.5 5 1.2 5 3.5-1.8 4-5 4c-2.3 0-4-.7-5-1.8" />,
+  stock: <path d="m12 3 8 4.5-8 4.5-8-4.5L12 3Z M4 12l8 4.5 8-4.5 M4 16.5 12 21l8-4.5" />,
   days: <path d="M7 3v3m10-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13H4V6a1 1 0 0 1 1-1Z M8 13h2m4 0h2m-8 3h2" />,
   status: <path d="M12 3v9l6.4 3.7M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />,
 };
@@ -49,6 +51,7 @@ const PRODUCT_TABLE_ICONS = {
   presentation: <path d="M4 7h16M6 4h12v16H6zM9 11h6m-6 3h6" />,
   category: <path d="M3 6h7l2 2h9v10H3z M3 9h18" />,
   price: <path d="M12 3v18m5-14.5c-1-1-2.5-1.5-5-1.5-2.2 0-4 1.1-4 3s1.6 2.8 4 3.5 5 1.2 5 3.5-1.8 4-5 4c-2.3 0-4-.7-5-1.8" />,
+  stock: <path d="m12 3 8 4.5-8 4.5-8-4.5L12 3Z M4 12l8 4.5 8-4.5 M4 16.5 12 21l8-4.5" />,
   status: <path d="M12 3v9l6.4 3.7M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />,
   actions: <path d="M4 6h16M4 12h16M4 18h16" />,
 };
@@ -135,6 +138,7 @@ function Productos() {
       marca: producto.marca ?? "",
       presentacion: producto.presentacion ?? "",
       precio_venta: producto.precio_venta ?? "",
+      stock_minimo: String(producto.stock_minimo ?? 0),
       dias_seguridad: producto.dias_seguridad ?? "",
       activo: Boolean(producto.activo),
     });
@@ -162,6 +166,9 @@ function Productos() {
     if (!form.nombre.trim()) nuevosErrores.nombre = "El nombre es obligatorio.";
     if (!form.presentacion.trim()) nuevosErrores.presentacion = "La presentación es obligatoria.";
     if (!/^\d+(?:\.\d+)?$/.test(form.precio_venta)) nuevosErrores.precio_venta = "Ingresa un precio válido.";
+    if (!/^\d+$/.test(form.stock_minimo) || Number(form.stock_minimo) > 2147483647) {
+      nuevosErrores.stock_minimo = "Ingresa un entero entre 0 y 2147483647.";
+    }
     return nuevosErrores;
   };
 
@@ -182,6 +189,7 @@ function Productos() {
       marca: form.marca.trim() || null,
       presentacion: form.presentacion.trim(),
       precio_venta: form.precio_venta,
+      stock_minimo: Number(form.stock_minimo),
       dias_seguridad: form.dias_seguridad === "" ? undefined : Number(form.dias_seguridad),
       activo: form.activo,
     };
@@ -284,6 +292,7 @@ function Productos() {
                 <th><ProductTableHeading icon="presentation">Presentación</ProductTableHeading></th>
                 <th><ProductTableHeading icon="category">Categoría</ProductTableHeading></th>
                 <th><ProductTableHeading icon="price">Precio</ProductTableHeading></th>
+                <th><ProductTableHeading icon="stock">Stock mínimo</ProductTableHeading></th>
                 <th><ProductTableHeading icon="status">Estado</ProductTableHeading></th>
                 <th><ProductTableHeading icon="actions">Acciones</ProductTableHeading></th>
               </tr>
@@ -292,11 +301,11 @@ function Productos() {
             <tbody>
               {isLoading ? (
                 <tr>
-                  <td colSpan="7">Cargando productos...</td>
+                  <td colSpan="8">Cargando productos...</td>
                 </tr>
               ) : productosFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan="7">No se encontraron productos con los filtros actuales.</td>
+                  <td colSpan="8">No se encontraron productos con los filtros actuales.</td>
                 </tr>
               ) : (
                 productosFiltrados.map((producto) => (
@@ -311,6 +320,7 @@ function Productos() {
                     <td>{obtenerCategoria(producto.categoria_id)}</td>
 
                     <td>S/ {String(producto.precio_venta ?? "0.00")}</td>
+                    <td>{producto.stock_minimo ?? "—"}</td>
 
                     <td>
                       <span
@@ -479,6 +489,26 @@ function Productos() {
                     onChange={manejarCambio}
                     placeholder={!editingProduct ? "Ej.: 7" : undefined}
                   />
+                </div>
+
+                <div className="product-form-field">
+                  <ProductFieldLabel htmlFor="stock_minimo" icon="stock">Stock mínimo</ProductFieldLabel>
+                  <input
+                    id="stock_minimo"
+                    name="stock_minimo"
+                    type="number"
+                    min="0"
+                    max="2147483647"
+                    step="1"
+                    className="form-control"
+                    value={form.stock_minimo}
+                    onChange={manejarCambio}
+                  />
+                  {errors.stock_minimo && (
+                    <span className="error-message" style={{ display: "block", marginTop: "0.25rem" }}>
+                      {errors.stock_minimo}
+                    </span>
+                  )}
                 </div>
 
                 <div className="product-form-field">

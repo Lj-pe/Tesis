@@ -1,12 +1,18 @@
 const FIRST_COMMERCIAL_DATE = '2025-10-01';
 const LABEL_START_DATE = '2025-10-02';
-const LAST_VALIDATED_DATE = '2026-11-06';
 const SEGMENT_WINDOW_DAYS = 56;
-const MODEL_VERSION = 'v6-no-category-shadow-1';
+const MODEL_VERSION = 'v6-no-category-shadow-2';
 const RIDGE_DEVELOPMENT_ORIGIN_START = '2025-12-01';
 const RIDGE_DEVELOPMENT_ORIGIN_END = '2026-07-27';
-const RIDGE_HOLDOUT_ORIGIN_START = '2026-09-07';
 const RIDGE_HOLDOUT_ORIGIN_END = '2026-10-05';
+const { adidaForecast } = require('./prediccion/models/adidaWeighted.model');
+const { movingAverage } = require('./prediccion/models/movingAverage.model');
+const {
+  fitRidge,
+  predictRidge,
+  ridgeFeatures,
+  targetUnits,
+} = require('./prediccion/models/ridge.model');
 
 const POLICIES = {
   7: {
@@ -63,16 +69,19 @@ function getRidgeTrainingOrigins(horizon, cutoffDate) {
     throw new RangeError('Horizonte permitido: 7, 14 o 30 días.');
   }
   parseIsoDate(cutoffDate);
+  const firstPostHoldoutTargetStart = formatDate(
+    addDays(parseIsoDate(RIDGE_HOLDOUT_ORIGIN_END), horizon + 1)
+  );
   const origins = [
     ...dateRange(RIDGE_DEVELOPMENT_ORIGIN_START, RIDGE_DEVELOPMENT_ORIGIN_END),
-    ...dateRange(RIDGE_HOLDOUT_ORIGIN_START, RIDGE_HOLDOUT_ORIGIN_END),
+    ...dateRange(firstPostHoldoutTargetStart, cutoffDate),
   ].filter((date) => parseIsoDate(date).getUTCDay() === 1);
   return origins.filter((date) =>
     formatDate(addDays(parseIsoDate(date), horizon)) < cutoffDate
   );
 }
 
-function buildDailyPanel(dataset, lastDate = LAST_VALIDATED_DATE) {
+function buildDailyPanel(dataset, lastDate) {
   const dates = dateRange(LABEL_START_DATE, lastDate);
   const dateIndex = new Map(dates.map((day, index) => [day, index]));
   const products = new Map();
@@ -194,220 +203,6 @@ function classifySegment(values) {
     return 'frequent';
   }
   return units <= 8 ? 'low' : 'intermittent';
-}
-
-function weightsForAges(ages, halfLife) {
-  return ages.map((age) => 2 ** (-age / halfLife));
-}
-
-function weightedMean(values, weights) {
-  const denominator = weights.reduce((sum, weight) => sum + weight, 0);
-  if (!values.length || denominator <= 0) return 0;
-  return values.reduce((sum, value, index) => sum + value * weights[index], 0) / denominator;
-}
-
-function movingAverage(values, originIndex, windowDays, strategy) {
-  const observed = [];
-  const firstIndex = strategy === 'rolling'
-    ? Math.max(0, originIndex - windowDays + 1)
-    : 0;
-  for (let index = firstIndex; index <= originIndex; index += 1) {
-    const value = values[index];
-    if (value !== null) observed.push({ index, value });
-  }
-  if (strategy === 'rolling') {
-    if (!observed.length) return 0;
-    return observed.reduce((sum, row) => sum + row.value, 0) / observed.length;
-  }
-  const weights = weightsForAges(
-    observed.map(({ index }) => originIndex - index),
-    windowDays
-  );
-  return weightedMean(observed.map(({ value }) => value), weights);
-}
-
-function weightedCrostonRate(history, alpha, halfLife) {
-  const events = history
-    .map((value, index) => ({ index, value }))
-    .filter(({ value }) => value > 0);
-  if (events.length < 2) {
-    return weightedMean(
-      history,
-      weightsForAges(history.map((_, index) => history.length - index - 1), halfLife)
-    );
-  }
-  const latest = history.length - 1;
-  const size = weightedMean(
-    events.map(({ value }) => value),
-    weightsForAges(events.map(({ index }) => latest - index), halfLife)
-  );
-  const intervals = events.slice(1).map(
-    (event, index) => event.index - events[index].index
-  );
-  const intervalWeights = weightsForAges(
-    events.slice(1).map(({ index }) => latest - index),
-    halfLife
-  );
-  const interval = weightedMean(intervals, intervalWeights);
-  return interval > 0 ? Math.max(0, (1 - alpha / 2) * size / interval) : 0;
-}
-
-function adidaForecast(values, originIndex, horizon, alpha, halfLifeDays) {
-  if (values.slice(0, originIndex + 1).some((value) => value === null)) {
-    return null;
-  }
-  const history = values.slice(0, originIndex + 1).map(Number);
-  const weekly = [];
-  for (let end = history.length; end - 7 >= 0; end -= 7) {
-    weekly.push(history.slice(end - 7, end).reduce((sum, value) => sum + value, 0));
-  }
-  weekly.reverse();
-  if (!weekly.length) return 0;
-  const dailyRate = weightedCrostonRate(
-    weekly,
-    alpha,
-    Math.max(halfLifeDays / 7, 1)
-  ) / 7;
-  return Math.max(0, dailyRate * horizon);
-}
-
-function dot(left, right) {
-  return left.reduce((sum, value, index) => sum + value * right[index], 0);
-}
-
-function solveCholesky(matrix, vector) {
-  const size = vector.length;
-  const lower = Array.from({ length: size }, () => Array(size).fill(0));
-  for (let row = 0; row < size; row += 1) {
-    for (let column = 0; column <= row; column += 1) {
-      let value = matrix[row][column];
-      for (let k = 0; k < column; k += 1) {
-        value -= lower[row][k] * lower[column][k];
-      }
-      if (row === column) {
-        if (!(value > 0) || !Number.isFinite(value)) {
-          throw new Error('No se pudo resolver el sistema Ridge: matriz no positiva definida.');
-        }
-        lower[row][column] = Math.sqrt(value);
-      } else {
-        lower[row][column] = value / lower[column][column];
-      }
-    }
-  }
-
-  const intermediate = Array(size).fill(0);
-  for (let row = 0; row < size; row += 1) {
-    let value = vector[row];
-    for (let column = 0; column < row; column += 1) {
-      value -= lower[row][column] * intermediate[column];
-    }
-    intermediate[row] = value / lower[row][row];
-  }
-  const solution = Array(size).fill(0);
-  for (let row = size - 1; row >= 0; row -= 1) {
-    let value = intermediate[row];
-    for (let column = row + 1; column < size; column += 1) {
-      value -= lower[column][row] * solution[column];
-    }
-    solution[row] = value / lower[row][row];
-  }
-  return solution;
-}
-
-function fitRidge(features, targets, alpha) {
-  if (!features.length || features.length !== targets.length) {
-    throw new TypeError('Ridge requiere features y objetivos de igual longitud no vacía.');
-  }
-  const names = [...new Set(features.flatMap((row) => Object.keys(row)))].sort();
-  const matrix = features.map((row) => names.map((name) => Number(row[name] || 0)));
-  if (matrix.some((row) => row.some((value) => !Number.isFinite(value)))) {
-    throw new TypeError('Ridge recibió una variable no finita.');
-  }
-  const means = names.map((_, column) =>
-    matrix.reduce((sum, row) => sum + row[column], 0) / matrix.length
-  );
-  const targetMean = targets.reduce((sum, value) => sum + value, 0) / targets.length;
-  const centered = matrix.map((row) => row.map((value, column) => value - means[column]));
-  const centeredTargets = targets.map((value) => value - targetMean);
-  const gram = Array.from({ length: names.length }, () => Array(names.length).fill(0));
-  const right = Array(names.length).fill(0);
-
-  for (let row = 0; row < centered.length; row += 1) {
-    for (let left = 0; left < names.length; left += 1) {
-      right[left] += centered[row][left] * centeredTargets[row];
-      for (let column = 0; column <= left; column += 1) {
-        gram[left][column] += centered[row][left] * centered[row][column];
-      }
-    }
-  }
-  for (let row = 0; row < names.length; row += 1) {
-    gram[row][row] += alpha;
-    for (let column = 0; column < row; column += 1) {
-      gram[column][row] = gram[row][column];
-    }
-  }
-
-  return {
-    names,
-    means,
-    targetMean,
-    coefficients: solveCholesky(gram, right),
-  };
-}
-
-function predictRidge(model, features) {
-  const values = model.names.map((name) => Number(features[name] || 0));
-  const centered = values.map((value, index) => value - model.means[index]);
-  return Math.max(0, model.targetMean + dot(centered, model.coefficients));
-}
-
-function ridgeFeatures(values, productId, originIndex, horizon, dates, windowDays) {
-  const firstIndex = Math.max(0, originIndex - windowDays + 1);
-  const historyValues = values.slice(firstIndex, originIndex + 1);
-  if (!historyValues.length || historyValues.some((value) => value === null)) return null;
-  const history = historyValues.map(Number);
-  const mean = history.reduce((sum, value) => sum + value, 0) / history.length;
-  const positiveFraction = history.filter((value) => value > 0).length / history.length;
-  const lastPositiveIndex = history.map((value, index) => value > 0 ? index : -1)
-    .filter((index) => index >= 0).at(-1);
-  const features = {
-    [`product_id=${productId}`]: 1,
-    sales_rate_configured: mean,
-    positive_fraction_configured: positiveFraction,
-    days_since_sale_capped: lastPositiveIndex === undefined
-      ? history.length
-      : history.length - lastPositiveIndex - 1,
-    history_days_available: history.length,
-  };
-
-  const positions = history.map((_, index) => index);
-  const positionMean = positions.reduce((sum, value) => sum + value, 0) / positions.length;
-  const valueMean = mean;
-  const denominator = positions.reduce(
-    (sum, position) => sum + (position - positionMean) ** 2,
-    0
-  );
-  features.slope_configured = denominator > 0
-    ? history.reduce(
-      (sum, value, index) => sum + (positions[index] - positionMean) * (value - valueMean),
-      0
-    ) / denominator
-    : 0;
-
-  for (let weekday = 0; weekday < 7; weekday += 1) {
-    const occurrences = Array.from({ length: horizon }, (_, index) => {
-      const day = addDays(parseIsoDate(dates[originIndex]), index + 1);
-      return day.getUTCDay() === weekday ? 1 : 0;
-    }).reduce((sum, value) => sum + value, 0);
-    features[`target_weekday_${weekday}_fraction`] = occurrences / horizon;
-  }
-  return features;
-}
-
-function targetUnits(values, originIndex, horizon) {
-  const target = values.slice(originIndex + 1, originIndex + horizon + 1);
-  if (target.length !== horizon || target.some((value) => value === null)) return null;
-  return target.reduce((sum, value) => sum + Number(value), 0);
 }
 
 function trainFrequentRidge(
@@ -546,25 +341,20 @@ function forecastProduct(panel, productId, horizon, options = {}) {
     observedDays: series.values.filter((value) => value !== null).length,
     targetStart,
     targetEnd,
-    cutoffDate: LAST_VALIDATED_DATE,
+    cutoffDate: originDate,
   };
 }
 
 module.exports = {
   FIRST_COMMERCIAL_DATE,
   LABEL_START_DATE,
-  LAST_VALIDATED_DATE,
   MODEL_VERSION,
   POLICIES,
   SEGMENT_WINDOW_DAYS,
-  adidaForecast,
   buildDailyPanel,
   classifySegment,
   dateRange,
-  fitRidge,
   forecastProduct,
   getRidgeTrainingOrigins,
-  movingAverage,
   parseIsoDate,
-  predictRidge,
 };

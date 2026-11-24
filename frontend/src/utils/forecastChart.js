@@ -1,36 +1,5 @@
 const ALLOWED_HORIZONS = [7, 14, 30];
 
-function formatLocalDate(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function formatForecastDate(date) {
-  return new Intl.DateTimeFormat("es-PE", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(date).replace(".", "");
-}
-
-export function getForecastDateRange(horizonDays, now = new Date()) {
-  if (!ALLOWED_HORIZONS.includes(horizonDays)) {
-    throw new RangeError("Horizonte permitido: 7, 14 o 30 días.");
-  }
-
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const end = new Date(start);
-  end.setDate(end.getDate() + horizonDays - 1);
-
-  return {
-    startDate: formatLocalDate(start),
-    endDate: formatLocalDate(end),
-    label: `${formatForecastDate(start)} – ${formatForecastDate(end)}`,
-  };
-}
-
 function addDays(dateString, days) {
   const [year, month, day] = dateString.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day + days));

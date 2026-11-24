@@ -110,7 +110,7 @@ function niceStep(maximum) {
   return factor * magnitude;
 }
 
-function SalesChart({ days, salesByDay, loading }) {
+function SalesChart({ days, salesByDay, loading, error }) {
   const [activePoint, setActivePoint] = useState(null);
   const chartData = useMemo(() => {
     const totals = new Map(salesByDay.map((row) => [dateKey(row.fecha_comercial), toCents(row.ingresos)]));
@@ -137,6 +137,7 @@ function SalesChart({ days, salesByDay, loading }) {
 
   return <div className="dashboard-chart-scroll">
     {loading ? <div className="dashboard-empty">Cargando ingresos...</div>
+      : error ? <div className="dashboard-empty">Ingresos no disponibles por un error de carga.</div>
       : <svg className="dashboard-sales-chart" viewBox={`0 0 ${bounds.width} ${bounds.height}`} role="img" aria-label="Ingresos diarios por ventas realizadas en los últimos siete días">
         <defs>
           <linearGradient id="dashboard-sales-gradient" x1="0" x2="0" y1="0" y2="1">
@@ -226,7 +227,12 @@ function formatInteger(value) {
 
 function Dashboard() {
   const [days] = useState(getLastSevenDays);
-  const [data, setData] = useState({ stats: null, salesByDay: [], movements: [] });
+  const [data, setData] = useState({
+    stats: null,
+    salesByDay: [],
+    movements: [],
+    lowStockProducts: [],
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -234,11 +240,30 @@ function Dashboard() {
     const desde = days[0].date;
     const hasta = days[days.length - 1].date;
     apiClient.get(`/dashboard?desde=${desde}&hasta=${hasta}`)
-      .then((result) => setData({
-        stats: result.stats || null,
-        salesByDay: Array.isArray(result.salesByDay) ? result.salesByDay : [],
-        movements: Array.isArray(result.movements) ? result.movements : [],
-      }))
+      .then((result) => {
+        const statKeys = [
+          "productos_activos",
+          "unidades_en_stock",
+          "ventas_realizadas",
+          "compras_por_recibir",
+        ];
+        if (
+          !result?.stats
+          || statKeys.some((key) => result.stats[key] === null || result.stats[key] === undefined)
+          || !Array.isArray(result.salesByDay)
+          || !Array.isArray(result.movements)
+          || !Array.isArray(result.lowStockProducts)
+        ) {
+          throw new Error("La API devolvió datos incompletos para el dashboard.");
+        }
+
+        setData({
+          stats: result.stats,
+          salesByDay: result.salesByDay,
+          movements: result.movements,
+          lowStockProducts: result.lowStockProducts,
+        });
+      })
       .catch((requestError) => setError(requestError.message || "No se pudieron cargar los datos del dashboard."))
       .finally(() => setLoading(false));
   }, [days]);
@@ -278,19 +303,37 @@ function Dashboard() {
           <SectionIcon type="chart" />
           <h3>Ingresos por ventas — últimos 7 días</h3>
         </div>
-        <SalesChart days={days} salesByDay={data.salesByDay} loading={loading} />
+        <SalesChart days={days} salesByDay={data.salesByDay} loading={loading} error={error} />
       </article>
       <article className="panel dashboard-panel">
         <div className="panel-header dashboard-panel-heading">
           <div className="dashboard-heading-content">
             <SectionIcon type="warning" />
             <h3>Productos con stock bajo</h3>
-            <span className="dashboard-count">(0)</span>
+            <span className="dashboard-count">
+              {loading ? "—" : error ? "No disponible" : `(${data.lowStockProducts.length})`}
+            </span>
           </div>
           <Link className="dashboard-link" to="/inventario">Ver todos</Link>
         </div>
         <div className="dashboard-stock-scroll">
-          <p className="dashboard-empty">No hay productos clasificados como stock bajo</p>
+          {loading ? <p className="dashboard-empty">Cargando productos con stock bajo...</p>
+            : error ? <p className="dashboard-empty">No se pudieron cargar los productos con stock bajo.</p>
+              : data.lowStockProducts.length === 0
+                ? <p className="dashboard-empty">No hay productos con stock bajo.</p>
+                : <div className="dashboard-low-stock-list">
+                  {data.lowStockProducts.map((item) => (
+                    <div className="dashboard-low-stock-item" key={item.producto_id}>
+                      <div>
+                        <strong>{item.nombre}</strong>
+                        <small>Stock actual: {String(item.unidades_disponibles)}</small>
+                      </div>
+                      <span className="badge stock-status-badge is-low">
+                        Stock bajo · mínimo {String(item.stock_minimo)}
+                      </span>
+                    </div>
+                  ))}
+                </div>}
         </div>
       </article>
     </section>
@@ -308,7 +351,8 @@ function Dashboard() {
         <div className="table-responsive"><table>
           <thead><tr><th>Fecha y hora</th><th>Producto</th><th>Movimiento</th><th>Variación</th></tr></thead>
           <tbody>{loading ? <tr><td colSpan="4">Cargando movimientos...</td></tr>
-            : data.movements.length === 0 ? <tr><td colSpan="4">No hay movimientos registrados.</td></tr>
+            : error ? <tr><td colSpan="4">Movimientos no disponibles por un error de carga.</td></tr>
+              : data.movements.length === 0 ? <tr><td colSpan="4">No hay movimientos registrados.</td></tr>
               : data.movements.map((item) => <tr key={String(item.id)}>
                 <td>{formatMovementDate(item.ocurrido_en)}</td>
                 <td>{item.nombre_producto}</td>

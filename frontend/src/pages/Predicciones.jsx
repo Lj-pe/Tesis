@@ -2,12 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import apiClient from "../api/client";
 import { normalizeLocalizedSearchTerm } from "../utils/search";
 import {
-  getForecastDateRange,
   getHistoricalBarHeight,
   getZeroForecastMarker,
   prepareForecastChartData,
 } from "../utils/forecastChart";
-import { hasValidForecastHistoryWindow } from "../utils/forecastResponse";
+import {
+  getForecastDateRangeError,
+  hasValidInventoryProjection,
+  hasValidForecastHistoryWindow,
+  isValidForecastDemand,
+} from "../utils/forecastResponse";
 
 const PERIODS = [
   { value: 7, label: "7 días" },
@@ -34,6 +38,23 @@ const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("es-PE", {
   year: "numeric",
   timeZone: "UTC",
 });
+
+function getProductSecondaryLabel(product) {
+  return [
+    product.marca,
+    product.presentacion,
+  ]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim())
+    .join(" · ");
+}
+
+function getProductDisplayLabel(product) {
+  return [product.nombre, product.presentacion]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim())
+    .join(" ");
+}
 
 function formatearSemana(fecha) {
   const [anio, mes, dia] = fecha.split("-").map(Number);
@@ -259,6 +280,7 @@ function Predicciones() {
   const [productMenuOpen, setProductMenuOpen] = useState(false);
   const [activeProductIndex, setActiveProductIndex] = useState(0);
   const [period, setPeriod] = useState(7);
+  const [forecastRequest, setForecastRequest] = useState(null);
 
   useEffect(() => {
     let mounted = true;
@@ -290,28 +312,31 @@ function Predicciones() {
   }, []);
 
   useEffect(() => {
-    if (!productId) return undefined;
+    if (!forecastRequest) return undefined;
 
     let mounted = true;
+    const abortController = new AbortController();
+    const { productId: requestedProductId, period: requestedPeriod } = forecastRequest;
 
     const cargarPronostico = async () => {
       try {
         const result = await apiClient.get(
-          `/predicciones/demanda/productos/${encodeURIComponent(productId)}?horizonte_dias=${period}`
+          `/predicciones/demanda/productos/${encodeURIComponent(requestedProductId)}?horizonte_dias=${requestedPeriod}`,
+          { signal: abortController.signal }
         );
+        const dateRangeError = getForecastDateRangeError(result, requestedPeriod);
         if (
           !result?.prediction
-          || !Number.isFinite(Number(result.prediction.demand))
+          || !isValidForecastDemand(result.prediction.demand)
           || !Array.isArray(result.history)
           || !Array.isArray(result.daily_history)
-          || !hasValidForecastHistoryWindow(result, period)
-          || (result.risk !== null && typeof result.risk !== "boolean")
-          || (
-            result.suggested_replenishment !== null
-            && !Number.isFinite(Number(result.suggested_replenishment))
-          )
+          || dateRangeError
+          || !hasValidForecastHistoryWindow(result)
+          || !hasValidInventoryProjection(result)
         ) {
-          throw new Error("La API devolvió una predicción con formato no válido.");
+          throw new Error(
+            dateRangeError || "La API devolvió una predicción con formato no válido."
+          );
         }
         if (mounted) setForecastData(result);
       } catch (error) {
@@ -326,8 +351,9 @@ function Predicciones() {
     cargarPronostico();
     return () => {
       mounted = false;
+      abortController.abort();
     };
-  }, [period, productId]);
+  }, [forecastRequest]);
 
   const filteredProducts = useMemo(
     () => products.filter(
@@ -340,23 +366,17 @@ function Predicciones() {
   const selectedProduct = products.find(
     (product) => String(product.id_producto) === productId
   );
-  const selectedCategory = categories.find(
-    (item) => String(item.id_categoria) === String(selectedProduct?.categoria_id)
-  );
   const prediction = forecastData?.prediction;
-  const forecastStartDate = forecastData?.target_range?.firstDate;
-  const forecastDateRange = getForecastDateRange(
-    period,
-    forecastStartDate
-      ? (() => {
-          const [year, month, day] = forecastStartDate.split("-").map(Number);
-          return new Date(year, month - 1, day);
-        })()
-      : new Date()
-  );
+  const forecastDateRange = forecastData
+    ? {
+        startDate: forecastData.target_range.firstDate,
+        endDate: forecastData.target_range.lastDate,
+        label: `${formatearFecha(forecastData.target_range.firstDate)} – ${formatearFecha(forecastData.target_range.lastDate)}`,
+      }
+    : null;
   const searchTerm = normalizeLocalizedSearchTerm(search);
   const matchingProducts = filteredProducts.filter((product) =>
-    String(product.nombre || "").toLocaleLowerCase().includes(searchTerm)
+    normalizeLocalizedSearchTerm(getProductDisplayLabel(product)).includes(searchTerm)
   );
   const selectedInventory = forecastData?.inventory;
   const selectedChartData = useMemo(
@@ -385,6 +405,7 @@ function Predicciones() {
     setProductId("");
     setForecastData(null);
     setForecastError("");
+    setForecastRequest(null);
     setIsForecastLoading(false);
     setSearch("");
     setActiveProductIndex(0);
@@ -392,22 +413,36 @@ function Predicciones() {
   };
 
   const selectProduct = (product) => {
-    setProductId(String(product.id_producto));
-    setForecastData(null);
-    setForecastError("");
-    setIsForecastLoading(true);
+    const nextProductId = String(product.id_producto);
     setSearch("");
     setActiveProductIndex(0);
     setProductMenuOpen(false);
+    if (nextProductId === productId) return;
+
+    setProductId(nextProductId);
+    setForecastData(null);
+    setForecastError("");
+    setForecastRequest(null);
+    setIsForecastLoading(false);
   };
 
   const handlePeriodChange = (nextPeriod) => {
+    if (nextPeriod === period) return;
     setPeriod(nextPeriod);
     if (productId) {
       setForecastData(null);
       setForecastError("");
-      setIsForecastLoading(true);
+      setForecastRequest(null);
+      setIsForecastLoading(false);
     }
+  };
+
+  const handleGenerateForecast = () => {
+    if (!productId || isForecastLoading) return;
+    setForecastError("");
+    setForecastData(null);
+    setIsForecastLoading(true);
+    setForecastRequest({ productId, period });
   };
 
   return (
@@ -469,7 +504,13 @@ function Predicciones() {
                     ? "No hay productos disponibles"
                     : "Buscar o seleccionar producto..."
               }
-              value={productMenuOpen ? search : selectedProduct?.nombre ?? ""}
+              value={
+                productMenuOpen
+                  ? search
+                  : selectedProduct
+                    ? getProductDisplayLabel(selectedProduct)
+                    : ""
+              }
               onChange={(event) => {
                 setSearch(event.target.value);
                 setActiveProductIndex(0);
@@ -528,12 +569,7 @@ function Predicciones() {
                     aria-selected={String(product.id_producto) === productId}
                     onClick={() => selectProduct(product)}
                   >
-                    <span>{product.nombre}</span>
-                    <small>
-                      {categories.find(
-                        (item) => String(item.id_categoria) === String(product.categoria_id)
-                      )?.nombre || "Sin categoría"}
-                    </small>
+                    <span>{getProductDisplayLabel(product)}</span>
                   </button>
                 )) : (
                   <span className="prediction-no-products">No se encontraron productos.</span>
@@ -569,6 +605,15 @@ function Predicciones() {
             </svg>
           </span>
           <h2 id="prediction-result-heading">Resultado de la predicción</h2>
+          <button
+            className="prediction-period-button"
+            type="button"
+            disabled={!productId || isForecastLoading || isLoading}
+            onClick={handleGenerateForecast}
+            style={{ marginLeft: "auto" }}
+          >
+            Generar predicción
+          </button>
         </div>
 
         {loadError ? (
@@ -576,7 +621,29 @@ function Predicciones() {
         ) : isLoading ? (
           <p className="prediction-empty-result">Cargando datos de predicción...</p>
         ) : forecastError ? (
-          <div className="error-message" role="alert">{forecastError}</div>
+          <>
+            <p className="prediction-empty-result" role="alert">
+              No hay un pronóstico acumulado disponible para{" "}
+              {selectedProduct?.nombre || "el producto seleccionado"} en el horizonte de{" "}
+              {period} días. {forecastError}
+            </p>
+            <div className="prediction-metric-grid">
+              <article className="prediction-metric-card">
+                <div>
+                  <span className="prediction-metric-label">Riesgo de desabastecimiento</span>
+                  <strong className="prediction-risk-badge">No disponible</strong>
+                  <small>Falta un pronóstico acumulado válido para comparar con el stock y el mínimo.</small>
+                </div>
+              </article>
+              <article className="prediction-metric-card prediction-replenishment-card">
+                <div>
+                  <span className="prediction-metric-label">Reposición sugerida</span>
+                  <strong>No disponible</strong>
+                  <small>No se puede calcular sin la demanda prevista del horizonte seleccionado.</small>
+                </div>
+              </article>
+            </div>
+          </>
         ) : isForecastLoading ? (
           <p className="prediction-empty-result">Calculando pronóstico con ventas registradas...</p>
         ) : selectedProduct && prediction ? (
@@ -587,17 +654,19 @@ function Predicciones() {
               </div>
               <div>
                 <h3>{selectedProduct.nombre}</h3>
-                <span className="prediction-category-badge">
-                  {selectedCategory?.nombre || "Sin categoría"}
-                </span>
+                {getProductSecondaryLabel(selectedProduct) && (
+                  <small>{getProductSecondaryLabel(selectedProduct)}</small>
+                )}
               </div>
             </div>
 
             <p className="prediction-empty-result" role="status">
               Solo se consideran días con disponibilidad positiva durante toda la jornada.
               Los días censurados se excluyen y no se interpretan como ventas cero. El corte
-              utilizado es {formatearFecha(forecastData.cutoff_date)}; el modelo está en modo
-              sombra.
+              histórico es {formatearFecha(forecastData.cutoff_date)}; el pronóstico va del{" "}
+              {formatearFecha(forecastDateRange.startDate)} al{" "}
+              {formatearFecha(forecastDateRange.endDate)} ({forecastData.horizon_days} días).
+              {" "}El modelo está en modo sombra.
             </p>
 
             <div className="prediction-metric-grid">
@@ -609,7 +678,7 @@ function Predicciones() {
                 </span>
                 <div>
                   <span className="prediction-metric-label">Demanda estimada</span>
-                  <strong>{DEMAND_FORMATTER.format(Number(prediction.demand))}</strong>
+                  <strong>{DEMAND_FORMATTER.format(prediction.demand)}</strong>
                   <small>unidades</small>
                 </div>
               </article>
@@ -628,7 +697,11 @@ function Predicciones() {
                       : "—"}
                   </strong>
                   <small>
-                    {selectedInventory ? "unidades" : "Sin registro de inventario"}
+                    {selectedInventory
+                      ? selectedInventory.stock_minimo === null
+                        ? "Stock mínimo no disponible"
+                        : `Mínimo: ${Number(selectedInventory.stock_minimo).toLocaleString("es-PE")} unidades`
+                      : "Stock actual no disponible"}
                   </small>
                 </div>
               </article>
@@ -656,9 +729,11 @@ function Predicciones() {
                         ? "En riesgo"
                         : "Sin riesgo"}
                   </strong>
-                  {forecastData.risk === null && (
-                    <small>No se ha aprobado una política de riesgo de inventario</small>
-                  )}
+                  <small>
+                    {forecastData.risk === null
+                      ? forecastData.risk_unavailable_reason
+                      : `Actual: ${Number(selectedInventory.stock_actual).toLocaleString("es-PE")} · mínimo: ${Number(selectedInventory.stock_minimo).toLocaleString("es-PE")} · proyectado: ${DEMAND_FORMATTER.format(forecastData.stock_projected)}`}
+                  </small>
                 </div>
               </article>
               <article className="prediction-metric-card prediction-replenishment-card">
@@ -673,15 +748,17 @@ function Predicciones() {
                   <span className="prediction-metric-label">Reposición sugerida</span>
                   <strong>
                     {forecastData.suggested_replenishment === null
-                      ? "—"
-                      : Number(forecastData.suggested_replenishment).toLocaleString("es-PE")}
+                      ? "No disponible"
+                      : forecastData.suggested_replenishment === 0
+                        ? "No requiere"
+                        : Number(forecastData.suggested_replenishment).toLocaleString("es-PE")}
                   </strong>
                   <small>
                     {forecastData.suggested_replenishment === null
                       ? forecastData.replenishment_unavailable_reason
-                      : selectedInventory?.stock_maximo === null
-                        ? "unidades; sin límite máximo configurado"
-                        : "unidades; limitada por stock máximo"}
+                      : forecastData.suggested_replenishment === 0
+                        ? "No se requiere reposición para este horizonte."
+                        : `${selectedProduct.nombre} · horizonte de ${forecastData.horizon_days} días. Sugerencia informativa; no registra compras.`}
                   </small>
                 </div>
               </article>
@@ -749,10 +826,12 @@ function Predicciones() {
         ) : (
           <p className="prediction-empty-result">
             {!category
-              ? "Selecciona una categoría y un producto para consultar su pronóstico."
+              ? "Selecciona una categoría y un producto para generar su pronóstico."
               : filteredProducts.length === 0
                 ? "No hay productos activos disponibles en esta categoría."
-                : "Selecciona un producto para consultar su pronóstico."}
+                : productId
+                  ? "Selecciona el horizonte y genera la predicción."
+                  : "Selecciona un producto para generar su pronóstico."}
           </p>
         )}
       </section>

@@ -1,14 +1,45 @@
 const demandaModel = require('../models/demanda.model');
 const {
-  LAST_VALIDATED_DATE,
   MODEL_VERSION,
+  SEGMENT_WINDOW_DAYS,
   buildDailyPanel,
+  classifySegment,
   forecastProduct,
 } = require('../services/demandaPolicy.service');
+const { calculateStockProjection } = require('../utils/stockProjection');
 
 const ALLOWED_HORIZONS = [7, 14, 30];
 const HISTORY_MONTHS = 6;
 const HISTORY_WEEKS = 8;
+const LIMA_DATE_FORMATTER = new Intl.DateTimeFormat('en', {
+  timeZone: 'America/Lima',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function getDateInLima(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new TypeError('La fecha de referencia no es válida.');
+  }
+  const parts = Object.fromEntries(
+    LIMA_DATE_FORMATTER.formatToParts(date)
+      .filter(({ type }) => ['year', 'month', 'day'].includes(type))
+      .map(({ type, value }) => [type, value])
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function addCalendarDays(dateText, days) {
+  const [year, month, day] = dateText.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days))
+    .toISOString()
+    .slice(0, 10);
+}
+
+function resolveCutoffDate(now) {
+  return addCalendarDays(getDateInLima(now), -1);
+}
 
 function subtractCalendarMonths(dateText, months) {
   const [year, month, day] = dateText.split('-').map(Number);
@@ -25,12 +56,14 @@ function subtractCalendarMonths(dateText, months) {
   )).toISOString().slice(0, 10);
 }
 
-function getWeeklyHistory(panel, productId) {
+function getWeeklyHistory(panel, productId, cutoffDate) {
   const series = panel.products.get(Number(productId));
-  const lastDate = new Date(`${LAST_VALIDATED_DATE}T00:00:00Z`);
+  const lastDate = new Date(`${cutoffDate}T00:00:00Z`);
   const lastSunday = new Date(lastDate);
   lastSunday.setUTCDate(lastSunday.getUTCDate() - lastSunday.getUTCDay());
   const weeks = [];
+  const lastCompleteWeek = new Date(lastSunday);
+  lastCompleteWeek.setUTCDate(lastCompleteWeek.getUTCDate() - 6);
 
   for (let offset = HISTORY_WEEKS - 1; offset >= 0; offset -= 1) {
     const weekEnd = new Date(lastSunday);
@@ -49,7 +82,10 @@ function getWeeklyHistory(panel, productId) {
       demand_units: values.reduce((sum, value) => sum + value, 0),
     });
   }
-  return weeks;
+  return {
+    weeks,
+    lastCompleteWeek: lastCompleteWeek.toISOString().slice(0, 10),
+  };
 }
 
 function getDailyHistory(panel, productId, historyWindow) {
@@ -71,7 +107,7 @@ function getDailyHistory(panel, productId, historyWindow) {
   return history;
 }
 
-function createDemandaPrediccionController(model = demandaModel) {
+function createDemandaPrediccionController(model = demandaModel, clock = () => new Date()) {
   async function getCatalog(req, res) {
     try {
       const catalog = await model.getPredictionCatalog();
@@ -93,37 +129,64 @@ function createDemandaPrediccionController(model = demandaModel) {
     }
 
     try {
-      const dataset = await model.getForecastDataset();
-      const product = dataset.products.find(
+      const cutoffDate = resolveCutoffDate(clock());
+      let dataset = await model.getForecastDataset(cutoffDate, productId);
+      let product = dataset.products.find(
         (row) => Number(row.id_producto) === productId
       );
       if (!product || Number(product.activo) !== 1) {
         return res.status(404).json({ message: 'Producto activo no encontrado.' });
       }
 
-      const panel = buildDailyPanel(dataset, LAST_VALIDATED_DATE);
+      let panel = buildDailyPanel(dataset, cutoffDate);
+      const currentSeries = panel.products.get(productId);
+      const currentSegment = classifySegment(
+        currentSeries.values.slice(-SEGMENT_WINDOW_DAYS)
+      );
+      if (currentSegment === 'frequent') {
+        dataset = await model.getForecastDataset(cutoffDate);
+        product = dataset.products.find(
+          (row) => Number(row.id_producto) === productId
+        );
+        if (!product || Number(product.activo) !== 1) {
+          return res.status(404).json({ message: 'Producto activo no encontrado.' });
+        }
+        panel = buildDailyPanel(dataset, cutoffDate);
+      }
+
       const forecast = forecastProduct(panel, productId, horizonDays);
       if (!forecast) {
         return res.status(404).json({ message: 'Producto activo no encontrado.' });
       }
       if (!forecast.available) {
         return res.status(422).json({
-          message: 'No se puede calcular un pronóstico con el historial observable disponible.',
+          message: 'Pronóstico no disponible: falta historial observable suficiente para estimar la demanda del horizonte seleccionado.',
           reason: forecast.reason,
-          cutoff_date: LAST_VALIDATED_DATE,
+          cutoff_date: cutoffDate,
           segment: forecast.segment,
         });
       }
 
       const historyWindow = {
-        firstDate: subtractCalendarMonths(LAST_VALIDATED_DATE, HISTORY_MONTHS),
-        lastDate: LAST_VALIDATED_DATE,
+        firstDate: subtractCalendarMonths(cutoffDate, HISTORY_MONTHS),
+        lastDate: cutoffDate,
         require_complete_periods: true,
       };
-      const inventory = product.stock_actual === null
+      const projection = calculateStockProjection(
+        product.stock_actual,
+        product.stock_minimo,
+        forecast.demand
+      );
+      const inventory = projection.stock_actual === null
         ? null
-        : { stock_actual: product.stock_actual };
-      const weeklyHistory = getWeeklyHistory(panel, productId);
+        : {
+          stock_actual: projection.stock_actual,
+          stock_minimo: projection.stock_minimo,
+        };
+      const {
+        weeks: weeklyHistory,
+        lastCompleteWeek,
+      } = getWeeklyHistory(panel, productId, cutoffDate);
       const dailyHistory = horizonDays === 30
         ? getDailyHistory(panel, productId, historyWindow)
         : [];
@@ -137,6 +200,8 @@ function createDemandaPrediccionController(model = demandaModel) {
           categoria_id: product.categoria_id,
           codigo_sku: product.codigo_sku,
           nombre: product.nombre,
+          marca: product.marca,
+          presentacion: product.presentacion,
         },
         horizon_days: horizonDays,
         prediction: {
@@ -153,17 +218,20 @@ function createDemandaPrediccionController(model = demandaModel) {
           mode: 'shadow',
         },
         inventory,
-        last_complete_week: '2026-10-26',
+        stock_projected: projection.available ? projection.stock_projected : null,
+        last_complete_week: lastCompleteWeek,
         cutoff_date: forecast.cutoffDate,
         target_range: {
           firstDate: forecast.targetStart,
           lastDate: forecast.targetEnd,
         },
         history_window: historyWindow,
-        risk: null,
-        suggested_replenishment: null,
-        replenishment_unavailable_reason:
-          'La política de reposición y la disponibilidad física no están aprobadas.',
+        risk: projection.available ? projection.risk : null,
+        risk_unavailable_reason: projection.available ? null : projection.reason,
+        suggested_replenishment: projection.available
+          ? projection.suggested_replenishment
+          : null,
+        replenishment_unavailable_reason: projection.available ? null : projection.reason,
         observability: {
           observed_days: observedDays,
           unknown_days: unknownDays,
@@ -178,7 +246,6 @@ function createDemandaPrediccionController(model = demandaModel) {
         },
         history: weeklyHistory,
         daily_history: dailyHistory,
-        monthly_history: [],
       });
     } catch (error) {
       console.error('Error al calcular la predicción de demanda:', error);

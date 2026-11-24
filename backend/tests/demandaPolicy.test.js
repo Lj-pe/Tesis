@@ -1,16 +1,20 @@
 const {
   LABEL_START_DATE,
-  LAST_VALIDATED_DATE,
   POLICIES,
-  adidaForecast,
   buildDailyPanel,
   classifySegment,
-  fitRidge,
   forecastProduct,
   getRidgeTrainingOrigins,
-  movingAverage,
-  predictRidge,
 } = require('../src/services/demandaPolicy.service');
+const { adidaForecast } = require('../src/services/prediccion/models/adidaWeighted.model');
+const { movingAverage } = require('../src/services/prediccion/models/movingAverage.model');
+const {
+  fitRidge,
+  predictRidge,
+} = require('../src/services/prediccion/models/ridge.model');
+
+const REFERENCE_CUTOFF_DATE = '2026-11-06';
+const DYNAMIC_CUTOFF_DATE = '2026-11-17';
 
 function makeMovements(initialStock, dailySales) {
   const movements = [{
@@ -57,7 +61,7 @@ describe('política de pronóstico minimarket', () => {
     const panel = buildDailyPanel(makeDataset({
       initialStock: 10,
       dailySales: [2, 8, 0],
-    }));
+    }), REFERENCE_CUTOFF_DATE);
     const series = panel.products.get(1);
 
     expect(panel.dates[0]).toBe(LABEL_START_DATE);
@@ -69,23 +73,53 @@ describe('política de pronóstico minimarket', () => {
     ]);
   });
 
-  test('excluye las ventanas objetivo fuera del corte fijo', () => {
-    const panel = buildDailyPanel(makeDataset());
+  test('conserva el corte histórico y el rango objetivo de referencia', () => {
+    const panel = buildDailyPanel(makeDataset(), REFERENCE_CUTOFF_DATE);
     const forecast = forecastProduct(panel, 1, 7);
 
-    expect(LAST_VALIDATED_DATE).toBe('2026-11-06');
+    expect(panel.dates.at(-1)).toBe(REFERENCE_CUTOFF_DATE);
+    expect(forecast.cutoffDate).toBe(REFERENCE_CUTOFF_DATE);
     expect(forecast.targetStart).toBe('2026-11-07');
     expect(forecast.targetEnd).toBe('2026-11-13');
   });
 
-  test.each([
-    [7, 'frequent', 'ridge_history', 90],
-    [14, 'intermittent', 'adida_weighted', 150],
-    [30, 'low', 'moving_average', 90],
-  ])('mantiene la política seleccionada para H%i / %s', (horizon, segment, model, windowDays) => {
-    const configuration = POLICIES[horizon][segment];
-    expect(configuration.model).toBe(model);
-    expect(configuration.windowDays ?? configuration.halfLifeDays).toBe(windowDays);
+  test('conserva el corte aunque el último día no tenga ventas ni movimientos', () => {
+    const panel = buildDailyPanel(makeDataset({
+      initialStock: 1000,
+      dailySales: Array(401).fill(1),
+    }), DYNAMIC_CUTOFF_DATE);
+    const series = panel.products.get(1);
+    const firstNoSaleDay = panel.dateIndex.get('2026-11-07');
+    const lastIndex = panel.dateIndex.get(DYNAMIC_CUTOFF_DATE);
+
+    expect(panel.dates[0]).toBe(LABEL_START_DATE);
+    expect(panel.dates[lastIndex]).toBe(DYNAMIC_CUTOFF_DATE);
+    expect(series.values[panel.dateIndex.get(REFERENCE_CUTOFF_DATE)]).toBe(1);
+    expect(series.values.slice(firstNoSaleDay, lastIndex + 1)).toEqual(
+      Array(11).fill(0)
+    );
+    expect(series.statuses.slice(firstNoSaleDay, lastIndex + 1))
+      .toEqual(Array(11).fill('observed_available'));
+  });
+
+  test('conserva la política completa de modelos, parámetros y ventanas', () => {
+    expect(POLICIES).toEqual({
+      7: {
+        frequent: { model: 'ridge_history', windowDays: 90, alpha: 100 },
+        intermittent: { model: 'adida_weighted', halfLifeDays: 90, alpha: 0.3 },
+        low: { model: 'moving_average', windowDays: 45, strategy: 'rolling' },
+      },
+      14: {
+        frequent: { model: 'ridge_history', windowDays: 60, alpha: 100 },
+        intermittent: { model: 'adida_weighted', halfLifeDays: 150, alpha: 0.3 },
+        low: { model: 'moving_average', windowDays: 56, strategy: 'rolling' },
+      },
+      30: {
+        frequent: { model: 'ridge_history', windowDays: 90, alpha: 100 },
+        intermittent: { model: 'adida_weighted', halfLifeDays: 210, alpha: 0.3 },
+        low: { model: 'moving_average', windowDays: 90, strategy: 'weighted_full_history' },
+      },
+    });
   });
 
   test('clasifica solo mediante los 56 días anteriores, con reglas de frecuencia y volumen', () => {
@@ -113,7 +147,10 @@ describe('política de pronóstico minimarket', () => {
 
   test('un producto frecuente se pronostica más allá del último día del panel', () => {
     const dailySales = Array(401).fill(1);
-    const panel = buildDailyPanel(makeDataset({ initialStock: 1000, dailySales }));
+    const panel = buildDailyPanel(
+      makeDataset({ initialStock: 1000, dailySales }),
+      REFERENCE_CUTOFF_DATE
+    );
     const forecast = forecastProduct(panel, 1, 7);
 
     expect(forecast.available).toBe(true);
@@ -122,40 +159,108 @@ describe('política de pronóstico minimarket', () => {
     expect(Number.isFinite(forecast.demand)).toBe(true);
   });
 
-  test.each([7, 14, 30])(
-    'usa los orígenes experimentales elegibles hasta el corte para Ridge H%i',
-    (horizon) => {
-      const origins = getRidgeTrainingOrigins(horizon, LAST_VALIDATED_DATE);
+  test.each([
+    [
+      'Ridge para productos frecuentes',
+      () => Array(401).fill(1),
+      'frequent',
+      'ridge_history',
+      { 7: 7, 14: 14, 30: 30 },
+    ],
+    [
+      'ADIDA ponderado para productos intermitentes',
+      () => Array.from({ length: 401 }, (_, index) =>
+        [350, 364, 378, 392].includes(index) ? 3 : 0
+      ),
+      'intermittent',
+      'adida_weighted',
+      { 7: 1.275, 14: 2.55, 30: 5.464285714285714 },
+    ],
+    [
+      'media móvil para productos de bajo volumen',
+      () => Array.from({ length: 401 }, (_, index) =>
+        index % 20 === 0 ? 2 : 0
+      ),
+      'low',
+      'moving_average',
+      { 7: 0.9333333333333333, 14: 1.5, 30: 3.2455065560407084 },
+    ],
+  ])('protege selección y resultados numéricos: %s', (
+    _name,
+    createDailySales,
+    expectedSegment,
+    expectedModel,
+    expectedDemand
+  ) => {
+    const panel = buildDailyPanel(makeDataset({
+      initialStock: 1000,
+      dailySales: createDailySales(),
+    }), REFERENCE_CUTOFF_DATE);
 
-      expect(origins).toHaveLength(40);
+    for (const horizon of [7, 14, 30]) {
+      const forecast = forecastProduct(panel, 1, horizon);
+
+      expect(forecast).toEqual(expect.objectContaining({
+        available: true,
+        segment: expectedSegment,
+        model: expectedModel,
+        cutoffDate: REFERENCE_CUTOFF_DATE,
+      }));
+      expect(forecast.demand).toBeCloseTo(expectedDemand[horizon], 12);
+      expect(forecast.targetStart).toBe('2026-11-07');
+      expect(forecast.targetEnd).toBe(
+        new Date(Date.UTC(2026, 10, 6 + horizon)).toISOString().slice(0, 10)
+      );
+    }
+  });
+
+  test.each([7, 14, 30])(
+    'mantiene orígenes de desarrollo y excluye HOLDOUT para Ridge H%i',
+    (horizon) => {
+      const origins = getRidgeTrainingOrigins(horizon, '2026-10-05');
+
+      expect(origins).toHaveLength(35);
       expect(origins[0]).toBe('2025-12-01');
       expect(origins[34]).toBe('2026-07-27');
-      expect(origins.slice(35)).toEqual([
-        '2026-09-07',
-        '2026-09-14',
-        '2026-09-21',
-        '2026-09-28',
-        '2026-10-05',
-      ]);
       expect(origins.every((origin) =>
         new Date(`${origin}T00:00:00Z`).getUTCDay() === 1
       )).toBe(true);
+      expect(origins.every((origin) =>
+        origin < '2026-09-07' || origin > '2026-10-05'
+      )).toBe(true);
+      expect(origins.every((origin) => {
+        const targetEnd = new Date(`${origin}T00:00:00Z`);
+        targetEnd.setUTCDate(targetEnd.getUTCDate() + horizon);
+        return targetEnd.toISOString().slice(0, 10) < '2026-10-05';
+      })).toBe(true);
     }
   );
 
-  test('excluye orígenes cuyas etiquetas alcanzan o cruzan el origen de pronóstico', () => {
-    expect(getRidgeTrainingOrigins(7, '2026-10-05').slice(-3)).toEqual([
-      '2026-09-07',
-      '2026-09-14',
-      '2026-09-21',
-    ]);
-    expect(getRidgeTrainingOrigins(14, '2026-10-05').slice(-2)).toEqual([
-      '2026-09-07',
-      '2026-09-14',
-    ]);
-    expect(getRidgeTrainingOrigins(30, '2026-10-05').slice(-1)).toEqual([
-      '2026-07-27',
-    ]);
+  test.each([
+    [7, ['2026-10-19', '2026-10-26', '2026-11-02', '2026-11-09']],
+    [14, ['2026-10-26', '2026-11-02']],
+    [30, []],
+  ])('incorpora entrenamiento posterior a HOLDOUT solo con etiquetas maduras para H%i', (
+    horizon,
+    expectedPostHoldoutOrigins
+  ) => {
+    const origins = getRidgeTrainingOrigins(horizon, DYNAMIC_CUTOFF_DATE);
+    const postHoldoutOrigins = origins.filter((origin) => origin > '2026-07-27');
+    const lastHoldoutTarget = new Date('2026-10-05T00:00:00Z');
+    lastHoldoutTarget.setUTCDate(lastHoldoutTarget.getUTCDate() + horizon);
+
+    expect(origins.slice(0, 35)).toEqual(getRidgeTrainingOrigins(horizon, '2026-10-05'));
+    expect(postHoldoutOrigins).toEqual(expectedPostHoldoutOrigins);
+    expect(postHoldoutOrigins.every((origin) => {
+      const targetStart = new Date(`${origin}T00:00:00Z`);
+      targetStart.setUTCDate(targetStart.getUTCDate() + 1);
+      return targetStart > lastHoldoutTarget;
+    })).toBe(true);
+    expect(origins.every((origin) => {
+      const targetEnd = new Date(`${origin}T00:00:00Z`);
+      targetEnd.setUTCDate(targetEnd.getUTCDate() + horizon);
+      return targetEnd.toISOString().slice(0, 10) < DYNAMIC_CUTOFF_DATE;
+    })).toBe(true);
   });
 
   test('Ridge coincide con scikit-learn en un fixture numérico de referencia', () => {

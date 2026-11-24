@@ -1,24 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  getForecastDateRange,
   getHistoricalBarHeight,
   getZeroForecastMarker,
   prepareForecastChartData,
 } from "./forecastChart.js";
-
-test("calcula las fechas locales inclusivas para los horizontes permitidos", () => {
-  const consultationDate = new Date(2026, 9, 9, 23, 45);
-
-  assert.deepEqual(getForecastDateRange(7, consultationDate), {
-    startDate: "2026-10-09",
-    endDate: "2026-10-15",
-    label: "09 oct 2026 – 15 oct 2026",
-  });
-  assert.equal(getForecastDateRange(14, consultationDate).endDate, "2026-10-22");
-  assert.equal(getForecastDateRange(30, consultationDate).endDate, "2026-11-07");
-  assert.throws(() => getForecastDateRange(21, consultationDate), RangeError);
-});
 
 test("usa cada semana histórica en 7 y 14 días y conserva el total pronosticado", () => {
   const weeklyHistory = [

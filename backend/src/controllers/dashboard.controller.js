@@ -1,5 +1,6 @@
 const pool = require('../config/database');
 const { isDate } = require('../utils/validation');
+const { addStockStatus } = require('../utils/stock');
 
 async function getDashboard(req, res) {
   const { desde, hasta } = req.query;
@@ -9,7 +10,7 @@ async function getDashboard(req, res) {
   }
 
   try {
-    const [[statsRows], [salesByDay], [movements]] = await Promise.all([
+    const [[statsRows], [salesByDay], [movements], [lowStockProducts]] = await Promise.all([
       pool.query(
         `SELECT
            (SELECT COUNT(*) FROM productos WHERE activo = 1) AS productos_activos,
@@ -35,9 +36,24 @@ async function getDashboard(req, res) {
          ORDER BY m.ocurrido_en DESC, m.id DESC
          LIMIT 10`
       ),
+      pool.query(
+        `SELECT p.id AS producto_id, p.nombre,
+                COALESCE(e.unidades_disponibles, 0) AS unidades_disponibles,
+                p.stock_minimo
+         FROM productos p
+         LEFT JOIN vista_existencias e ON e.producto_id = p.id
+         WHERE p.activo = 1
+           AND COALESCE(e.unidades_disponibles, 0) <= p.stock_minimo
+         ORDER BY p.nombre`
+      ),
     ]);
 
-    return res.status(200).json({ stats: statsRows[0], salesByDay, movements });
+    return res.status(200).json({
+      stats: statsRows[0],
+      salesByDay,
+      movements,
+      lowStockProducts: lowStockProducts.map(addStockStatus),
+    });
   } catch (error) {
     console.error('Error al obtener datos del dashboard:', error);
     return res.status(500).json({ message: 'No se pudieron cargar los datos del dashboard.' });

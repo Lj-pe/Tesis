@@ -1,8 +1,9 @@
 const pool = require('../config/database');
+const { addStockStatus } = require('../utils/stock');
 
 const PRODUCT_SELECT = `
   SELECT p.id, p.codigo, p.codigo_barras, p.categoria_id, p.nombre, p.marca,
-         p.presentacion, p.precio_venta, p.dias_seguridad, p.activo,
+         p.presentacion, p.precio_venta, p.dias_seguridad, p.stock_minimo, p.activo,
          p.creado_en, p.actualizado_en,
          COALESCE(e.unidades_disponibles, 0) AS unidades_disponibles
   FROM productos p
@@ -10,12 +11,12 @@ const PRODUCT_SELECT = `
 
 async function getAllProductos() {
   const [rows] = await pool.query(`${PRODUCT_SELECT} ORDER BY p.nombre ASC`);
-  return rows;
+  return rows.map(addStockStatus);
 }
 
 async function getProductoById(id, executor = pool) {
   const [rows] = await executor.query(`${PRODUCT_SELECT} WHERE p.id = ?`, [id]);
-  return rows[0] || null;
+  return rows[0] ? addStockStatus(rows[0]) : null;
 }
 
 async function createProducto(data) {
@@ -27,6 +28,10 @@ async function createProducto(data) {
     data.codigo, data.codigo_barras ?? null, data.categoria_id, data.nombre,
     data.marca ?? null, data.presentacion, data.precio_venta,
   ];
+  if (data.stock_minimo !== undefined) {
+    columns.push('stock_minimo');
+    values.push(data.stock_minimo);
+  }
   if (data.dias_seguridad !== undefined) {
     columns.push('dias_seguridad');
     values.push(data.dias_seguridad);
@@ -48,7 +53,7 @@ async function updateProducto(id, data) {
   const values = [];
   for (const field of [
     'codigo', 'codigo_barras', 'categoria_id', 'nombre', 'marca',
-    'presentacion', 'precio_venta', 'dias_seguridad', 'activo',
+    'presentacion', 'precio_venta', 'dias_seguridad', 'stock_minimo', 'activo',
   ]) {
     if (data[field] !== undefined) {
       fields.push(`${field} = ?`);

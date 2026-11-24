@@ -11,7 +11,9 @@ describe('consultas de existencias', () => {
   beforeEach(() => jest.clearAllMocks());
 
   test('consulta todos los productos y deriva unidades desde vista_existencias', async () => {
-    pool.query.mockResolvedValueOnce([[{ producto_id: '9007199254740993', unidades_disponibles: '4' }]]);
+    pool.query.mockResolvedValueOnce([[
+      { producto_id: '9007199254740993', unidades_disponibles: '4', stock_minimo: 3 },
+    ]]);
 
     await inventoryModel.getAllExistencias();
 
@@ -20,7 +22,9 @@ describe('consultas de existencias', () => {
   });
 
   test('conserva los identificadores grandes como texto', async () => {
-    pool.query.mockResolvedValueOnce([[{ producto_id: '9007199254740993', unidades_disponibles: '0' }]]);
+    pool.query.mockResolvedValueOnce([[
+      { producto_id: '9007199254740993', unidades_disponibles: '0', stock_minimo: 0 },
+    ]]);
 
     const result = await inventoryModel.getExistenciaByProductoId('9007199254740993');
 

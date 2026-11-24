@@ -35,8 +35,11 @@ function Inventario() {
   useEffect(() => {
     Promise.all([apiClient.get("/existencias"), apiClient.get("/categorias")])
       .then(([stocks, categories]) => {
-        setExistencias(Array.isArray(stocks) ? stocks : []);
-        setCategorias(Array.isArray(categories) ? categories : []);
+        if (!Array.isArray(stocks) || !Array.isArray(categories)) {
+          throw new Error("La API devolvió datos incompletos para el inventario.");
+        }
+        setExistencias(stocks);
+        setCategorias(categories);
       })
       .catch((requestError) => setError(requestError.message || "No se pudieron cargar las existencias."))
       .finally(() => setLoading(false));
@@ -50,19 +53,22 @@ function Inventario() {
     return !searchTerm || row.nombre?.toLowerCase().includes(searchTerm) || row.codigo?.toLowerCase().includes(searchTerm);
   });
   const stockTotal = existencias.reduce((sum, item) => sum + BigInt(item.unidades_disponibles || 0), 0n);
+  const productsWithStock = existencias.filter(
+    (item) => BigInt(item.unidades_disponibles || 0) > 0n
+  ).length;
 
   return <>
     <div className="page-header"><div><h1 className="category-page-title"><InventoryIcon type="stock" className="category-display-icon" />Inventario</h1><p>Existencias calculadas a partir de los movimientos.</p></div></div>
     <div className="stats-grid inventory-stats-grid">
       <article className="stat-card dashboard-stat-card dashboard-stat-stock">
         <div className="dashboard-stat-heading"><span className="dashboard-stat-icon"><InventoryIcon type="stock" /></span><span>Unidades en stock</span></div>
-        <strong>{stockTotal.toString()}</strong>
+        <strong>{loading ? "—" : error ? "No disponible" : stockTotal.toString()}</strong>
         <small>Según la vista de existencias</small>
       </article>
       <article className="stat-card dashboard-stat-card dashboard-stat-products">
-        <div className="dashboard-stat-heading"><span className="dashboard-stat-icon"><InventoryIcon type="products" /></span><span>Productos con stock disponible</span></div>
-        <strong>{existencias.length}</strong>
-        <small>Productos con movimiento de inventario</small>
+        <div className="dashboard-stat-heading"><span className="dashboard-stat-icon"><InventoryIcon type="products" /></span><span>Productos con stock positivo</span></div>
+        <strong>{loading ? "—" : error ? "No disponible" : productsWithStock}</strong>
+        <small>Productos con más de cero unidades disponibles</small>
       </article>
     </div>
     <div className="panel">
@@ -76,14 +82,21 @@ function Inventario() {
           <th><InventoryColumnHeading icon="category">Categoría</InventoryColumnHeading></th>
           <th><InventoryColumnHeading icon="presentation">Presentación</InventoryColumnHeading></th>
           <th><InventoryColumnHeading icon="stock">Existencia</InventoryColumnHeading></th>
-          <th><InventoryColumnHeading icon="status">Estado</InventoryColumnHeading></th>
+          <th><InventoryColumnHeading icon="stock">Stock mínimo</InventoryColumnHeading></th>
+          <th><InventoryColumnHeading icon="status">Estado stock</InventoryColumnHeading></th>
+          <th><InventoryColumnHeading icon="status">Estado producto</InventoryColumnHeading></th>
         </tr></thead>
-        <tbody>{loading ? <tr><td colSpan="6">Cargando existencias...</td></tr>
-          : visible.length === 0 ? <tr><td colSpan="6">No hay existencias para mostrar.</td></tr>
+        <tbody>{loading ? <tr><td colSpan="8">Cargando existencias...</td></tr>
+          : error ? <tr><td colSpan="8">No se pueden mostrar existencias porque falló la carga.</td></tr>
+            : visible.length === 0 ? <tr><td colSpan="8">No hay existencias para mostrar.</td></tr>
             : visible.map((item) => <tr key={item.producto_id}>
               <td>{item.codigo}</td><td><strong>{item.nombre}</strong></td>
               <td>{categoryNames.get(String(item.categoria_id)) || "—"}</td>
               <td>{item.presentacion || "—"}</td><td className="inventory-units">{String(item.unidades_disponibles)}</td>
+              <td className="inventory-units">{item.stock_minimo ?? "—"}</td>
+              <td><span className={`badge stock-status-badge ${item.estado_stock === "Stock bajo" ? "is-low" : item.estado_stock === "Normal" ? "is-normal" : "is-unknown"}`}>
+                {item.estado_stock || "No disponible"}
+              </span></td>
               <td><span className={`badge product-status-badge ${item.activo ? "success-badge is-active" : "inactive-badge"}`}>
                 <span className="product-status-dot" aria-hidden="true" />
                 {item.activo ? "Activo" : "Inactivo"}

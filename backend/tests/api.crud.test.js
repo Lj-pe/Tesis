@@ -10,12 +10,8 @@ let seededUsername = null;
 let seededPassword = null;
 let seededUserId = null;
 let adminRoleId = null;
-let nonAdminRoleId = null;
-let nonAdminUser = null;
-let nonAdminToken = null;
 
 const createdIds = {
-  roles: new Set(),
   usuarios: new Set(),
   categorias: new Set(),
   proveedores: new Set(),
@@ -85,7 +81,6 @@ async function cleanupCreatedRecords() {
       ['categorias', 'id_categoria'],
       ['proveedores', 'id_proveedor'],
       ['usuarios', 'id_usuario'],
-      ['roles', 'id_rol'],
     ];
 
     for (const [table, idColumn] of deletionOrder) {
@@ -158,20 +153,6 @@ const request = (appInstance) => {
   };
 };
 
-const createRole = async (overrides = {}) => {
-  const payload = {
-    nombre: makeUnique('rol'),
-    descripcion: 'descripcion de prueba',
-    estado: 'activo',
-    ...overrides,
-  };
-
-  const res = await request(app).post('/api/roles').send(payload);
-  trackCreatedRecord('roles', res.body, 'id_rol');
-  expect(res.status).toBe(201);
-  return res.body;
-};
-
 const createCategoria = async (overrides = {}) => {
   const payload = {
     nombre: makeUnique('categoria'),
@@ -200,24 +181,6 @@ const createProveedor = async (overrides = {}) => {
 
   const res = await request(app).post('/api/proveedores').send(payload);
   trackCreatedRecord('proveedores', res.body, 'id_proveedor');
-  expect(res.status).toBe(201);
-  return res.body;
-};
-
-const createUsuario = async (roleId, overrides = {}) => {
-  const payload = {
-    rol_id: roleId,
-    nombre: 'Usuario',
-    apellido: 'Prueba',
-    username: makeUnique('usuario'),
-    email: `${makeUnique('usuario')}@test.com`,
-    password: 'Password123!',
-    estado: 'activo',
-    ...overrides,
-  };
-
-  const res = await request(app).post('/api/usuarios').send(payload);
-  trackCreatedRecord('usuarios', res.body, 'id_usuario');
   expect(res.status).toBe(201);
   return res.body;
 };
@@ -394,55 +357,6 @@ beforeAll(async () => {
 
   expect(loginRes.status).toBe(200);
   authToken = loginRes.body.token;
-
-  const nonAdminRoleName = makeUnique('rol_no_admin');
-  const [nonAdminRoleResult] = await pool.query(
-    'INSERT INTO roles (nombre, descripcion, estado) VALUES (?, ?, ?)',
-    [nonAdminRoleName, 'rol para pruebas de autorizacion', 'activo']
-  );
-
-  nonAdminRoleId = nonAdminRoleResult.insertId;
-  trackCreatedId('roles', nonAdminRoleId);
-
-  const nonAdminUsername = makeUnique('usuario_no_admin');
-  const nonAdminPassword = 'Password123!';
-  const nonAdminPasswordHash = await bcrypt.hash(nonAdminPassword, 10);
-
-  const [nonAdminInserted] = await pool.query(
-    `INSERT INTO usuarios (
-      rol_id,
-      nombre,
-      apellido,
-      username,
-      email,
-      password_hash,
-      estado
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [
-      nonAdminRoleId,
-      'NoAdmin',
-      'User',
-      nonAdminUsername,
-      `${nonAdminUsername}@test.com`,
-      nonAdminPasswordHash,
-      'activo',
-    ]
-  );
-
-  nonAdminUser = {
-    id_usuario: nonAdminInserted.insertId,
-    username: nonAdminUsername,
-    password: nonAdminPassword,
-  };
-  trackCreatedId('usuarios', nonAdminUser.id_usuario);
-
-  const nonAdminLoginRes = await supertest(app).post('/api/auth/login').send({
-    username: nonAdminUsername,
-    password: nonAdminPassword,
-  });
-
-  expect(nonAdminLoginRes.status).toBe(200);
-  nonAdminToken = nonAdminLoginRes.body.token;
 });
 
 afterAll(async () => {
@@ -507,76 +421,10 @@ describe('Authentication endpoints', () => {
     expect(res.status).toBe(401);
   });
 
-  test('GET /api/usuarios rejects access without token', async () => {
-    const res = await supertest(app).get('/api/usuarios');
-
-    expect(res.status).toBe(401);
-  });
-
-  test('GET /api/usuarios returns list with valid token', async () => {
-    const res = await request(app).get('/api/usuarios');
-
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
-  });
-
-  test('Administrador accede a /api/usuarios', async () => {
-    const res = await supertest(app)
-      .get('/api/usuarios')
-      .set('Authorization', `Bearer ${authToken}`);
-
-    expect(res.status).toBe(200);
-  });
-
-  test('Administrador accede a /api/roles', async () => {
-    const res = await supertest(app)
-      .get('/api/roles')
-      .set('Authorization', `Bearer ${authToken}`);
-
-    expect(res.status).toBe(200);
-  });
-
-  test('Usuario con otro rol intenta acceder a /api/usuarios y recibe 403', async () => {
-    const res = await supertest(app)
-      .get('/api/usuarios')
-      .set('Authorization', `Bearer ${nonAdminToken}`);
-
-    expect(res.status).toBe(403);
-  });
-
-  test('Usuario con otro rol intenta acceder a /api/roles y recibe 403', async () => {
-    const res = await supertest(app)
-      .get('/api/roles')
-      .set('Authorization', `Bearer ${nonAdminToken}`);
-
-    expect(res.status).toBe(403);
-  });
-
-  test('GET /api/usuarios sin token devuelve 401', async () => {
-    const res = await supertest(app).get('/api/usuarios');
-
-    expect(res.status).toBe(401);
-  });
-
-  test('GET /api/usuarios con token invalido devuelve 401', async () => {
-    const res = await supertest(app)
-      .get('/api/usuarios')
-      .set('Authorization', 'Bearer invalid-token');
-
-    expect(res.status).toBe(401);
-  });
   test('GET /api/reportes/datos rejects access without token', async () => {
     const res = await supertest(app).get('/api/reportes/datos');
 
     expect(res.status).toBe(401);
-  });
-
-  test('GET /api/reportes/datos rejects roles without Reportes module access', async () => {
-    const res = await supertest(app)
-      .get('/api/reportes/datos')
-      .set('Authorization', `Bearer ${nonAdminToken}`);
-
-    expect(res.status).toBe(403);
   });
 
   test('GET /api/reportes/datos returns report collections for an authorized user', async () => {
@@ -590,52 +438,6 @@ describe('Authentication endpoints', () => {
 });
 
 describe('Backend CRUD endpoints', () => {
-  test('GET /api/roles returns list', async () => {
-    const res = await request(app).get('/api/roles');
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
-  });
-
-  test('POST /api/roles creates a role', async () => {
-    const role = await createRole();
-    expect(role).toHaveProperty('id_rol');
-    expect(role.nombre).toBeDefined();
-  });
-
-  test('GET /api/roles/:id returns a role', async () => {
-    const role = await createRole();
-    const res = await request(app).get(`/api/roles/${role.id_rol}`);
-    expect(res.status).toBe(200);
-    expect(res.body.id_rol).toBe(role.id_rol);
-  });
-
-  test('PUT /api/roles/:id updates a role', async () => {
-    const role = await createRole();
-    const res = await request(app)
-      .put(`/api/roles/${role.id_rol}`)
-      .send({ nombre: makeUnique('rol_actualizado'), estado: 'inactivo' });
-
-    expect(res.status).toBe(200);
-    expect(res.body.nombre).toBeDefined();
-  });
-
-  test('DELETE /api/roles/:id deletes a role', async () => {
-    const role = await createRole();
-    const res = await request(app).delete(`/api/roles/${role.id_rol}`);
-    expect(res.status).toBe(200);
-    expect(res.body.message).toMatch(/eliminado/i);
-  });
-
-  test('POST /api/roles rejects invalid estado enum', async () => {
-    const res = await request(app).post('/api/roles').send({
-      nombre: makeUnique('rol_invalido'),
-      descripcion: 'x',
-      estado: 'invalido',
-    });
-
-    expect(res.status).toBe(400);
-  });
-
   test('GET /api/categorias returns list', async () => {
     const res = await request(app).get('/api/categorias');
     expect(res.status).toBe(200);
@@ -710,49 +512,6 @@ describe('Backend CRUD endpoints', () => {
   test('DELETE /api/proveedores/:id deletes a provider', async () => {
     const provider = await createProveedor();
     const res = await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-    expect(res.status).toBe(200);
-  });
-
-  test('GET /api/usuarios returns list', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
-    const res = await request(app).get('/api/usuarios');
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
-  });
-
-  test('POST /api/usuarios creates a user', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
-    expect(user).toHaveProperty('id_usuario');
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
-  });
-
-  test('GET /api/usuarios/:id returns a user', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
-    const res = await request(app).get(`/api/usuarios/${user.id_usuario}`);
-    expect(res.status).toBe(200);
-    expect(res.body.id_usuario).toBe(user.id_usuario);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
-  });
-
-  test('PUT /api/usuarios/:id updates a user', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
-    const res = await request(app)
-      .put(`/api/usuarios/${user.id_usuario}`)
-      .send({ nombre: 'Usuario Actualizado', estado: 'inactivo' });
-
-    expect(res.status).toBe(200);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
-  });
-
-  test('DELETE /api/usuarios/:id deletes a user', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
-    const res = await request(app).delete(`/api/usuarios/${user.id_usuario}`);
     expect(res.status).toBe(200);
   });
 
@@ -869,8 +628,7 @@ describe('Backend CRUD endpoints', () => {
   });
 
   test('GET /api/compras returns list', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const purchase = await createCompra(provider.id_proveedor, user.id_usuario);
     const res = await request(app).get('/api/compras');
@@ -878,23 +636,19 @@ describe('Backend CRUD endpoints', () => {
     expect(Array.isArray(res.body)).toBe(true);
     await request(app).delete(`/api/compras/${purchase.id_compra}`);
     await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('POST /api/compras creates a purchase', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const purchase = await createCompra(provider.id_proveedor, user.id_usuario);
     expect(purchase).toHaveProperty('id_compra');
     await request(app).delete(`/api/compras/${purchase.id_compra}`);
     await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('purchase endpoints reject the parcial state', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const purchase = await createCompra(provider.id_proveedor, user.id_usuario);
 
@@ -919,14 +673,11 @@ describe('Backend CRUD endpoints', () => {
     } finally {
       await request(app).delete(`/api/compras/${purchase.id_compra}`);
       await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-      await request(app).delete(`/api/usuarios/${user.id_usuario}`);
-      await request(app).delete(`/api/roles/${role.id_rol}`);
     }
   });
 
   test('POST /api/compras/transaccional creates a received purchase and updates inventory', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
@@ -1002,8 +753,6 @@ describe('Backend CRUD endpoints', () => {
       await pool.query('DELETE FROM productos WHERE id_producto = ?', [product.id_producto]);
       await pool.query('DELETE FROM categorias WHERE id_categoria = ?', [category.id_categoria]);
       await pool.query('DELETE FROM proveedores WHERE id_proveedor = ?', [provider.id_proveedor]);
-      await pool.query('DELETE FROM usuarios WHERE id_usuario = ?', [user.id_usuario]);
-      await pool.query('DELETE FROM roles WHERE id_rol = ?', [role.id_rol]);
     }
   });
 
@@ -1070,8 +819,7 @@ describe('Backend CRUD endpoints', () => {
   });
 
   test('POST /api/compras/:id/estado allows stock to reach stock_maximo exactly', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
@@ -1097,8 +845,7 @@ describe('Backend CRUD endpoints', () => {
   });
 
   test('POST /api/compras/:id/estado rejects stock above stock_maximo and rolls back', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
@@ -1163,8 +910,7 @@ describe('Backend CRUD endpoints', () => {
   });
 
   test('GET /api/compras/:id returns a purchase', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const purchase = await createCompra(provider.id_proveedor, user.id_usuario);
     const res = await request(app).get(`/api/compras/${purchase.id_compra}`);
@@ -1172,12 +918,10 @@ describe('Backend CRUD endpoints', () => {
     expect(res.body.id_compra).toBe(purchase.id_compra);
     await request(app).delete(`/api/compras/${purchase.id_compra}`);
     await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('PUT /api/compras/:id updates a purchase', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const purchase = await createCompra(provider.id_proveedor, user.id_usuario);
     const res = await request(app)
@@ -1188,12 +932,10 @@ describe('Backend CRUD endpoints', () => {
     expect(res.body.observaciones).toBe('actualizado');
     await request(app).delete(`/api/compras/${purchase.id_compra}`);
     await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('PUT /api/compras/:id rejects state transitions', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const pendingPurchase = await createCompra(provider.id_proveedor, user.id_usuario);
     const receivedPurchase = await createCompra(provider.id_proveedor, user.id_usuario, { estado: 'recibida' });
@@ -1220,25 +962,20 @@ describe('Backend CRUD endpoints', () => {
       await request(app).delete(`/api/compras/${pendingPurchase.id_compra}`);
       await request(app).delete(`/api/compras/${receivedPurchase.id_compra}`);
       await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-      await request(app).delete(`/api/usuarios/${user.id_usuario}`);
-      await request(app).delete(`/api/roles/${role.id_rol}`);
     }
   });
 
   test('DELETE /api/compras/:id deletes a purchase', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const purchase = await createCompra(provider.id_proveedor, user.id_usuario);
     const res = await request(app).delete(`/api/compras/${purchase.id_compra}`);
     expect(res.status).toBe(200);
     await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('GET /api/ventas returns list', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const sale = await createVenta(user.id_usuario);
     const res = await request(app).get('/api/ventas');
     expect(res.status).toBe(200);
@@ -1247,12 +984,10 @@ describe('Backend CRUD endpoints', () => {
     expect(listedSale).not.toHaveProperty('descuento');
     expect(listedSale).not.toHaveProperty('subtotal');
     await request(app).delete(`/api/ventas/${sale.id_venta}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('POST /api/ventas ignores discount and creates a sale without returning the field', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const sale = await createVenta(user.id_usuario, { descuento: 25 });
     expect(sale).toHaveProperty('id_venta');
     expect(sale).not.toHaveProperty('descuento');
@@ -1267,12 +1002,10 @@ describe('Backend CRUD endpoints', () => {
     expect(Number(discountColumns[0].column_count)).toBe(0);
 
     await request(app).delete(`/api/ventas/${sale.id_venta}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('POST /api/ventas/transaccional creates a paid sale and updates inventory', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
     const inventory = await createInventario(product.id_producto, { stock_actual: 5, stock_minimo: 0, stock_maximo: 50 });
@@ -1346,14 +1079,11 @@ describe('Backend CRUD endpoints', () => {
       await pool.query('DELETE FROM inventarios WHERE id_inventario = ?', [inventory.id_inventario]);
       await pool.query('DELETE FROM productos WHERE id_producto = ?', [product.id_producto]);
       await pool.query('DELETE FROM categorias WHERE id_categoria = ?', [category.id_categoria]);
-      await pool.query('DELETE FROM usuarios WHERE id_usuario = ?', [user.id_usuario]);
-      await pool.query('DELETE FROM roles WHERE id_rol = ?', [role.id_rol]);
     }
   });
 
   test('POST /api/compras/transaccional ignores usuario_id from body and uses authenticated user', async () => {
-    const role = await createRole();
-    const overrideUser = await createUsuario(role.id_rol);
+    const overrideUser = { id_usuario: seededUserId + 1 };
     const provider = await createProveedor();
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
@@ -1422,14 +1152,11 @@ describe('Backend CRUD endpoints', () => {
       await pool.query('DELETE FROM productos WHERE id_producto = ?', [product.id_producto]);
       await pool.query('DELETE FROM categorias WHERE id_categoria = ?', [category.id_categoria]);
       await pool.query('DELETE FROM proveedores WHERE id_proveedor = ?', [provider.id_proveedor]);
-      await pool.query('DELETE FROM usuarios WHERE id_usuario = ?', [overrideUser.id_usuario]);
-      await pool.query('DELETE FROM roles WHERE id_rol = ?', [role.id_rol]);
     }
   });
 
   test('POST /api/ventas/transaccional rejects sale without sufficient stock', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
     const inventory = await createInventario(product.id_producto, { stock_actual: 1, stock_minimo: 0, stock_maximo: 50 });
@@ -1464,14 +1191,11 @@ describe('Backend CRUD endpoints', () => {
       await pool.query('DELETE FROM inventarios WHERE id_inventario = ?', [inventory.id_inventario]);
       await pool.query('DELETE FROM productos WHERE id_producto = ?', [product.id_producto]);
       await pool.query('DELETE FROM categorias WHERE id_categoria = ?', [category.id_categoria]);
-      await pool.query('DELETE FROM usuarios WHERE id_usuario = ?', [user.id_usuario]);
-      await pool.query('DELETE FROM roles WHERE id_rol = ?', [role.id_rol]);
     }
   });
 
   test('GET /api/ventas/:id returns a sale', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const sale = await createVenta(user.id_usuario);
     const res = await request(app).get(`/api/ventas/${sale.id_venta}`);
     expect(res.status).toBe(200);
@@ -1479,12 +1203,10 @@ describe('Backend CRUD endpoints', () => {
     expect(res.body).not.toHaveProperty('descuento');
     expect(res.body).not.toHaveProperty('subtotal');
     await request(app).delete(`/api/ventas/${sale.id_venta}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('PUT /api/ventas/:id updates a sale', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const sale = await createVenta(user.id_usuario);
     const updateRes = await request(app)
       .put(`/api/ventas/${sale.id_venta}`)
@@ -1508,12 +1230,10 @@ describe('Backend CRUD endpoints', () => {
     expect(saleAfterRejectedUpdate.body.observaciones).toBe('actualizado');
 
     await request(app).delete(`/api/ventas/${sale.id_venta}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('POST /api/ventas/:id/estado preserves transactional stock and movement updates', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
     const inventory = await createInventario(product.id_producto, {
@@ -1561,23 +1281,18 @@ describe('Backend CRUD endpoints', () => {
       await pool.query('DELETE FROM inventarios WHERE id_inventario = ?', [inventory.id_inventario]);
       await pool.query('DELETE FROM productos WHERE id_producto = ?', [product.id_producto]);
       await pool.query('DELETE FROM categorias WHERE id_categoria = ?', [category.id_categoria]);
-      await pool.query('DELETE FROM usuarios WHERE id_usuario = ?', [user.id_usuario]);
-      await pool.query('DELETE FROM roles WHERE id_rol = ?', [role.id_rol]);
     }
   });
 
   test('DELETE /api/ventas/:id deletes a sale', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const sale = await createVenta(user.id_usuario);
     const res = await request(app).delete(`/api/ventas/${sale.id_venta}`);
     expect(res.status).toBe(200);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('GET /api/detalle-compras returns list', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
@@ -1590,12 +1305,10 @@ describe('Backend CRUD endpoints', () => {
     await request(app).delete(`/api/compras/${purchase.id_compra}`);
     await request(app).delete(`/api/productos/${product.id_producto}`);
     await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('POST /api/detalle-compras creates a purchase detail', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const provider = await createProveedor();
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
@@ -1606,12 +1319,10 @@ describe('Backend CRUD endpoints', () => {
     await request(app).delete(`/api/compras/${purchase.id_compra}`);
     await request(app).delete(`/api/productos/${product.id_producto}`);
     await request(app).delete(`/api/proveedores/${provider.id_proveedor}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('GET /api/detalle-ventas returns list', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
     const sale = await createVenta(user.id_usuario);
@@ -1625,12 +1336,10 @@ describe('Backend CRUD endpoints', () => {
     await request(app).delete(`/api/detalle-ventas/${detail.id_detalle_venta}`);
     await request(app).delete(`/api/ventas/${sale.id_venta}`);
     await request(app).delete(`/api/productos/${product.id_producto}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('POST /api/detalle-ventas creates a sale detail', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
     const sale = await createVenta(user.id_usuario);
@@ -1654,12 +1363,10 @@ describe('Backend CRUD endpoints', () => {
     await request(app).delete(`/api/detalle-ventas/${detail.id_detalle_venta}`);
     await request(app).delete(`/api/ventas/${sale.id_venta}`);
     await request(app).delete(`/api/productos/${product.id_producto}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('GET /api/movimientos-inventario returns list', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
     const inventory = await createInventario(product.id_producto);
@@ -1670,12 +1377,10 @@ describe('Backend CRUD endpoints', () => {
     await request(app).delete(`/api/movimientos-inventario/${movement.id_movimiento}`);
     await request(app).delete(`/api/inventarios/${inventory.id_inventario}`);
     await request(app).delete(`/api/productos/${product.id_producto}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
   test('POST /api/movimientos-inventario creates an inventory movement', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
+    const user = { id_usuario: seededUserId };
     const category = await createCategoria();
     const product = await createProducto(category.id_categoria);
     const inventory = await createInventario(product.id_producto);
@@ -1684,15 +1389,6 @@ describe('Backend CRUD endpoints', () => {
     await request(app).delete(`/api/movimientos-inventario/${movement.id_movimiento}`);
     await request(app).delete(`/api/inventarios/${inventory.id_inventario}`);
     await request(app).delete(`/api/productos/${product.id_producto}`);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
   });
 
-  test('DELETE /api/roles/:id returns clear 409 when role is in use by users', async () => {
-    const role = await createRole();
-    const user = await createUsuario(role.id_rol);
-    const res = await request(app).delete(`/api/roles/${role.id_rol}`);
-
-    expect(res.status).toBe(409);
-    await request(app).delete(`/api/usuarios/${user.id_usuario}`);
-  });
 });

@@ -421,7 +421,16 @@ function PaymentRevenueChart({ data }) {
   </section>;
 }
 
-function ReportTable({ title, subtitle, icon, columns, rows, emptyText, onViewAll }) {
+function ReportTable({
+  title,
+  subtitle,
+  icon,
+  columns,
+  rows,
+  emptyText,
+  onViewAll,
+  showAllRows = false,
+}) {
   return <section className="report-panel report-table-panel">
     <header className="report-panel-heading"><span className="report-panel-icon"><ReportIcon type={icon} /></span>
       <div><h2>{title}</h2><p>{subtitle}</p></div>
@@ -430,7 +439,7 @@ function ReportTable({ title, subtitle, icon, columns, rows, emptyText, onViewAl
     <div className="report-table-scroll">
       <table className="report-table">
         <thead><tr>{columns.map((column) => <th key={column.key}><span><ReportIcon type={column.icon} />{column.label}</span></th>)}</tr></thead>
-        <tbody>{rows.length ? rows.slice(0, 6).map((row, index) => <tr key={row.id ?? row.key ?? index}>
+        <tbody>{rows.length ? (showAllRows ? rows : rows.slice(0, 6)).map((row, index) => <tr key={row.id ?? row.key ?? index}>
           {columns.map((column) => <td key={column.key} data-label={column.label}>{row[column.key] ?? "—"}</td>)}
         </tr>) : <tr><td className="report-table-empty" colSpan={columns.length}>{emptyText}</td></tr>}</tbody>
       </table>
@@ -457,6 +466,34 @@ function Reportes() {
     let active = true;
     apiClient.get("/reportes/datos")
       .then((report) => {
+        const requiredCollections = [
+          "ventas",
+          "compras",
+          "productos",
+          "existencias",
+          "movimientos",
+          "detallesCompras",
+          "detallesVentas",
+          "categorias",
+          "proveedores",
+          "saldosCompras",
+          "entregasPendientes",
+          "totalesVentas",
+          "ventasDiarias",
+        ];
+        if (requiredCollections.some((key) => !Array.isArray(report?.[key]))) {
+          throw new Error("La API devolvió datos incompletos para los reportes.");
+        }
+        if (report.existencias.some((row) =>
+          row?.stock_minimo === null
+          || row?.stock_minimo === undefined
+          || !["Stock bajo", "Normal"].includes(row?.estado_stock)
+        )) {
+          throw new Error(
+            "La API de reportes no incluye el mínimo y el estado de stock por producto. Actualiza el backend y vuelve a cargar."
+          );
+        }
+
         const supplierIds = new Set(
           Array.isArray(report?.proveedores)
             ? report.proveedores
@@ -555,9 +592,11 @@ function Reportes() {
     return (!appliedFilters.categoria || String(row.categoria_id) === String(appliedFilters.categoria)) &&
       (!appliedFilters.estadoStock ||
         (appliedFilters.estadoStock === "disponible" && units > 0n) ||
+        (appliedFilters.estadoStock === "bajo" && row.estado_stock === "Stock bajo") ||
         (appliedFilters.estadoStock === "sin_stock" && units === 0n));
   }), [data.existencias, appliedFilters]);
   const availableInventoryCount = inventoryRows.filter((row) => BigInt(row.unidades_disponibles || 0) > 0n).length;
+  const lowStockCount = inventoryRows.filter((row) => row.estado_stock === "Stock bajo").length;
   const outOfStockCount = inventoryRows.filter((row) => BigInt(row.unidades_disponibles || 0) === 0n).length;
 
   const salesTrend = useMemo(() => timelineData(completedSales, "fecha_comercial", appliedFilters, [
@@ -719,11 +758,15 @@ function Reportes() {
     code: row.codigo || "—",
     product: row.nombre || "—",
     category: categoriesById.get(String(row.categoria_id))?.nombre || "—",
+    minimum: formatQuantity(row.stock_minimo),
     stock: <span className={`report-stock-value ${BigInt(row.unidades_disponibles || 0) > 0n ? "is-available" : "is-empty"}`}>
       <strong>{formatQuantity(row.unidades_disponibles)} unid.</strong>
       <small>{BigInt(row.unidades_disponibles || 0) > 0n ? "Disponible" : "Sin stock"}</small>
     </span>,
     presentation: row.presentacion || "—",
+    stockStatus: <span className={`badge stock-status-badge ${row.estado_stock === "Stock bajo" ? "is-low" : "is-normal"}`}>
+      {row.estado_stock}
+    </span>,
     status: <span className={`badge product-status-badge ${row.activo ? "success-badge is-active" : "inactive-badge"}`}>
       <span className="product-status-dot" aria-hidden="true" />
       {row.activo ? "Activo" : "Inactivo"}
@@ -846,7 +889,7 @@ function Reportes() {
         <select className="form-control" value={rangeInput.estadoStock || ""} onChange={(event) => updateFilter("estadoStock", event.target.value)}>
           <option value="">Todos los estados</option>
           <option value="disponible">Disponible</option>
-          <option value="bajo" disabled>Bajo (no disponible)</option>
+          <option value="bajo">Stock bajo (≤ mínimo)</option>
           <option value="sin_stock">Sin stock</option>
         </select>
       </label>
@@ -896,7 +939,7 @@ function Reportes() {
         { key: "activity", label: "Actividad", icon: "movements" },
         { key: "detail", label: "Detalle", icon: "reference" },
         { key: "amount", label: "Monto / variación", icon: "money" },
-      ]} rows={recentActivity} emptyText="No hay actividad en el período seleccionado." allLabel="Ver movimientos" onViewAll={() => navigate("/movimientos")} />
+      ]} rows={recentActivity} emptyText="No hay actividad en el período seleccionado." onViewAll={() => navigate("/movimientos")} />
   </>;
 
   const renderSales = () => <>
@@ -925,23 +968,25 @@ function Reportes() {
     <div className="report-metrics report-inventory-metrics">
       <ReportMetric icon="products" label="Productos totales" value={formatNumber(inventoryRows.length)} note="Productos según categoría y estado seleccionados" tone="turquoise" />
       <ReportMetric icon="inventory" label="Productos disponibles" value={formatNumber(availableInventoryCount)} note="Productos con más de cero unidades" tone="green" />
-      <ReportMetric icon="alert" label="Productos en stock bajo" value="No disponible" note="La consulta no proporciona un umbral mínimo" tone="orange" />
+      <ReportMetric icon="alert" label="Productos en stock bajo" value={formatNumber(lowStockCount)} note="Stock actual menor o igual al mínimo configurado" tone="orange" />
       <ReportMetric icon="stock" label="Productos sin stock" value={formatNumber(outOfStockCount)} note="Productos con cero unidades disponibles" tone="red" />
     </div>
     <div className="report-grid report-grid-two">
       <InventoryPieChart data={inventoryProductDistribution} byCategory={!appliedFilters.categoria} />
       <DistributionChart title="Top 5 de productos con mayor existencia" subtitle="Unidades disponibles, de mayor a menor" icon="inventory" data={topInventoryProducts} valueLabel="unid." color="blue" />
     </div>
-    <ReportTable title="Existencias por producto" subtitle="Stock actual y estado del producto" icon="inventory"
+    <ReportTable title="Existencias por producto" subtitle="Stock actual, mínimo y estado" icon="inventory"
       columns={[
         { key: "code", label: "Código", icon: "reference" },
         { key: "product", label: "Producto", icon: "products" },
         { key: "category", label: "Categoría", icon: "category" },
         { key: "presentation", label: "Presentación", icon: "products" },
         { key: "stock", label: "Stock actual", icon: "inventory" },
+        { key: "minimum", label: "Stock mínimo", icon: "stock" },
+        { key: "stockStatus", label: "Estado stock", icon: "alert" },
         { key: "status", label: "Estado", icon: "status" },
-      ]} rows={filteredInventory} emptyText="No hay productos para los filtros seleccionados." onViewAll={() => navigate("/inventario")} />
-    <p className="report-data-note">La consulta de existencias no proporciona stock mínimo; la clasificación «bajo» no está disponible.</p>
+      ]} rows={filteredInventory} emptyText="No hay productos para los filtros seleccionados."
+      onViewAll={() => navigate("/inventario")} showAllRows={appliedFilters.estadoStock === "bajo"} />
   </>;
 
   const renderPurchases = () => <>
@@ -1022,7 +1067,10 @@ function Reportes() {
     {renderFilters()}
     {tab === "inventario" && <p className="report-filter-note"><ReportIcon type="inventory" />El inventario refleja existencias actuales; el período solo aplica a las secciones con datos fechados.</p>}
     {loading ? <section className="report-panel report-loading">Cargando datos de reportes...</section>
-      : <section id="report-tab-content" role="tabpanel" aria-labelledby={`report-tab-${activeTab.id}`} className="report-content">
+      : error ? <section id="report-tab-content" role="tabpanel" aria-labelledby={`report-tab-${activeTab.id}`} className="report-content">
+        <p className="report-loading">No se muestran resultados porque no se pudieron cargar los datos.</p>
+      </section>
+        : <section id="report-tab-content" role="tabpanel" aria-labelledby={`report-tab-${activeTab.id}`} className="report-content">
         {content()}
       </section>}
   </main>;
