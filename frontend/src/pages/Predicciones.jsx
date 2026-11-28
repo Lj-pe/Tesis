@@ -50,7 +50,7 @@ function getProductSecondaryLabel(product) {
 }
 
 function getProductDisplayLabel(product) {
-  return [product.nombre, product.presentacion]
+  return [product.nombre, product.marca, product.presentacion]
     .filter((value) => typeof value === "string" && value.trim())
     .map((value) => value.trim())
     .join(" ");
