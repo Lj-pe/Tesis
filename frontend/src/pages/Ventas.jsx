@@ -290,7 +290,7 @@ function Ventas() {
         <div className="sales-form-meta">
           <label><SaleFieldLabel icon="number">Número</SaleFieldLabel><input className="form-control" value={form.numero} readOnly /></label>
           <label><SaleFieldLabel icon="date">Fecha comercial</SaleFieldLabel><input className="form-control" type="date" value={form.fecha_comercial} onChange={(event) => { setConfirmSale(false); setConfirmCancel(false); setForm((current) => ({ ...current, fecha_comercial: event.target.value })); }} required /></label>
-          <label><SaleFieldLabel icon="payment">Medio de pago</SaleFieldLabel><select className="form-control" value={form.medio_pago} onChange={(event) => { setConfirmSale(false); setConfirmCancel(false); setForm((current) => ({ ...current, medio_pago: event.target.value })); }}><option value="efectivo">Efectivo</option><option value="electronico">Electrónico</option><option value="yape">Yape</option><option value="plin">Plin</option></select></label>
+          <label><SaleFieldLabel icon="payment">Medio de pago</SaleFieldLabel><select className="form-control" value={form.medio_pago} onChange={(event) => { setConfirmSale(false); setConfirmCancel(false); setForm((current) => ({ ...current, medio_pago: event.target.value })); }}><option value="efectivo">Efectivo</option><option value="yape">Yape</option><option value="plin">Plin</option></select></label>
         </div>
         <div className="sales-lines-heading"><h3>Productos</h3><span>{detalles.length} {detalles.length === 1 ? "producto" : "productos"}</span></div>
         <p className="sales-number-note">El correlativo se asigna de forma segura al registrar la venta.</p>
