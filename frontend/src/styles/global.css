@@ -3950,15 +3950,6 @@ tbody tr:hover {
   font-weight: 600;
 }
 
-.prediction-category-badge {
-  display: inline-block;
-  padding: 4px 8px;
-  color: var(--info);
-  background: var(--info-bg);
-  border-radius: 4px;
-  font-size: 11px;
-}
-
 .prediction-metric-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
