@@ -41,7 +41,9 @@ function ActionIcon({ type }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {type === "edit"
       ? <path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z M13 6l5 5" />
-      : <path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm-7.1-2.9 14.2-14.2" />}
+      : type === "activate"
+        ? <path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm-4.5-10 3 3 6-6" />
+        : <path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm-7.1-2.9 14.2-14.2" />}
   </svg>;
 }
 
@@ -74,8 +76,8 @@ function Productos() {
   const [form, setForm] = useState(emptyForm);
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState("");
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleteError, setDeleteError] = useState("");
+  const [statusTarget, setStatusTarget] = useState(null);
+  const [statusError, setStatusError] = useState("");
   const [busqueda, setBusqueda] = useState("");
   const [estadoFiltro, setEstadoFiltro] = useState("todos");
 
@@ -208,25 +210,27 @@ function Productos() {
     }
   };
 
-  const confirmarEliminacion = async () => {
-    if (!deleteTarget) return;
+  const confirmarCambioEstado = async () => {
+    if (!statusTarget) return;
+    const activar = !statusTarget.activo;
 
     try {
-      await apiClient.delete(`/productos/${deleteTarget.id}`);
+      if (activar) {
+        await apiClient.put(`/productos/${statusTarget.id}`, { activo: true });
+      } else {
+        await apiClient.delete(`/productos/${statusTarget.id}`);
+      }
       await cargarProductos();
-      setDeleteTarget(null);
-      setDeleteError("");
+      setStatusTarget(null);
+      setStatusError("");
     } catch (error) {
       const mensajeError = error.message || "";
-      const esRestriccionRelacionada = /foreign key|constraint|referenced|associated|er_row_is_referenced/i.test(
+      const esRestriccionRelacionada = !activar && /foreign key|constraint|referenced|associated|er_row_is_referenced/i.test(
         mensajeError
       );
-
-      setDeleteError(
-        esRestriccionRelacionada
-          ? "No se puede eliminar este producto porque tiene registros asociados, como inventario."
-          : mensajeError || "No se pudo eliminar el producto."
-      );
+      setStatusError(esRestriccionRelacionada
+        ? "No se puede eliminar este producto porque tiene registros asociados, como inventario."
+        : mensajeError || `No se pudo ${activar ? "activar" : "desactivar"} el producto.`);
     }
   };
 
@@ -346,12 +350,15 @@ function Productos() {
                       </button>
 
                       <button
-                        className="action-button product-action-button is-destructive"
+                        className={`action-button product-action-button category-status-action ${producto.activo ? "is-destructive" : "is-activating"}`}
                         type="button"
-                        onClick={() => setDeleteTarget(producto)}
+                        onClick={() => {
+                          setStatusTarget(producto);
+                          setStatusError("");
+                        }}
                       >
-                        <ActionIcon type="deactivate" />
-                        Desactivar
+                        <ActionIcon type={producto.activo ? "deactivate" : "activate"} />
+                        {producto.activo ? "Desactivar" : "Activar"}
                       </button>
                     </td>
                   </tr>
@@ -543,26 +550,28 @@ function Productos() {
         </div>
       )}
 
-      {deleteTarget && (
+      {statusTarget && (
         <div className="product-modal-backdrop">
-          <section className="panel category-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="product-delete-title">
+          <section className={`panel category-confirm-modal ${statusTarget.activo ? "" : "is-activating"}`} role="dialog" aria-modal="true" aria-labelledby="product-status-title">
             <div className="category-confirm-heading">
-              <span className="category-confirm-icon" aria-hidden="true"><ActionIcon type="deactivate" /></span>
+              <span className="category-confirm-icon" aria-hidden="true"><ActionIcon type={statusTarget.activo ? "deactivate" : "activate"} /></span>
               <div>
-                <h2 id="product-delete-title">Desactivar producto</h2>
-                <p>¿Desea desactivar este producto?</p>
+                <h2 id="product-status-title">{statusTarget.activo ? "Desactivar producto" : "Activar producto"}</h2>
+                <p>¿Desea {statusTarget.activo ? "desactivar" : "activar"} este producto?</p>
               </div>
             </div>
-            <p className="category-confirm-name">{deleteTarget.nombre}</p>
-            {deleteError && <div className="error-message" role="alert">{deleteError}</div>}
+            <p className="category-confirm-name">{statusTarget.nombre}</p>
+            {statusError && <div className="error-message" role="alert">{statusError}</div>}
             <div className="category-confirm-actions">
-              <button className="category-danger-button" type="button" onClick={confirmarEliminacion}>Desactivar</button>
+              <button className={`category-danger-button ${statusTarget.activo ? "" : "category-activate-button"}`} type="button" onClick={confirmarCambioEstado}>
+                {statusTarget.activo ? "Desactivar" : "Activar"}
+              </button>
               <button
                 className="category-cancel-button"
                 type="button"
                 onClick={() => {
-                  setDeleteTarget(null);
-                  setDeleteError("");
+                  setStatusTarget(null);
+                  setStatusError("");
                 }}
               >
                 Cancelar
